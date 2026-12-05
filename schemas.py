@@ -1,6 +1,24 @@
 """Pydantic response models for the API, so the OpenAPI schema describes the payloads."""
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+
+def _llm_only():
+    """A field only LLM runs have; left out otherwise, so quant payloads are unchanged."""
+    return Field(default=None, exclude_if=lambda value: value is None)
+
+
+class Selection(BaseModel):
+    """How an LLM run chose its coins."""
+
+    mode: str
+    provider: str
+    model: str
+    attempts: int
+    shortlist_size: int
+    replaced: list[str]
+    added: list[str]
+    reasons: dict[str, str]
 
 
 class Explanation(BaseModel):
@@ -34,6 +52,7 @@ class Pick(BaseModel):
     rsi: float
     variance: float
     explanation: Explanation | None = None
+    reason: str | None = _llm_only()
 
 
 class NewsItem(BaseModel):
@@ -67,6 +86,7 @@ class HistoryRecord(BaseModel):
     evaluated: bool = False
     performance: dict[str, float] | None = None
     picks: list[Pick] | None = None
+    selection: Selection | None = _llm_only()
 
 
 class GenerateResponse(BaseModel):
@@ -76,3 +96,4 @@ class GenerateResponse(BaseModel):
     sentiment_impacts: list[SentimentImpact]
     portfolio: list[Pick]
     mock: bool
+    selection: Selection | None = _llm_only()

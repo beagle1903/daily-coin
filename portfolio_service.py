@@ -11,6 +11,7 @@ from binance_client import (
     mock_serve_count,
 )
 from constants import (
+    DEFAULT_LLM_MODEL,
     DEFAULT_VARIANCE_PERCENTILE,
     MIN_EVALUATION_AGE_SECONDS,
     NEWS_ANALYZE_LIMIT,
@@ -18,6 +19,8 @@ from constants import (
     TRADEABLE_UNIVERSE_SIZE,
 )
 from history import get_unevaluated_records, load_history, record_run
+from llm_client import LLM_UNAVAILABLE, LLMError, require_api_key
+from llm_selection import build_shortlist, build_user_prompt, choose_with_llm, validate_options
 from logic import (
     compute_bucket_stats,
     evaluate_performance,
@@ -58,18 +61,80 @@ def _run_lock() -> asyncio.Lock:
     return lock
 
 
-async def generate_portfolio(stable_count: int, volatile_count: int, variance_percentile: float = DEFAULT_VARIANCE_PERCENTILE):
+async def _select_with_llm(
+    *, provider, model, available, quant, prices, scores, breakdowns, market_data, settings
+):
+    """
+    Let the model replace the quant picks from a per-bucket shortlist.
+
+    :return: (picks by bucket, selection metadata)
+    """
+    counts = {bucket: len(coins) for bucket, coins in quant.items()}
+    shortlists = {
+        bucket: build_shortlist(available[bucket], quant[bucket], prices, scores)
+        for bucket in quant
+    }
+    prompt = build_user_prompt(shortlists, counts, breakdowns, market_data, prices, settings)
+    reasons, attempts = await asyncio.to_thread(choose_with_llm, model, prompt, shortlists, counts)
+
+    chosen = {
+        bucket: sorted((c for c in coins if c in reasons), key=lambda c: scores[c], reverse=True)
+        for bucket, coins in shortlists.items()
+    }
+    quant_picks = [coin for coins in quant.values() for coin in coins]
+    llm_picks = [coin for coins in chosen.values() for coin in coins]
+    selection = {
+        "mode": "llm",
+        "provider": provider,
+        "model": model,
+        "attempts": attempts,
+        "shortlist_size": sum(len(coins) for coins in shortlists.values()),
+        "replaced": [coin for coin in quant_picks if coin not in reasons],
+        "added": [coin for coin in llm_picks if coin not in quant_picks],
+        "reasons": {coin: reasons[coin] for coin in llm_picks},
+    }
+    return chosen, selection
+
+
+async def generate_portfolio(
+    stable_count: int,
+    volatile_count: int,
+    variance_percentile: float = DEFAULT_VARIANCE_PERCENTILE,
+    selection_mode: str = "quant",
+    llm_provider: str = "openrouter",
+    llm_model: str | None = None,
+):
     """
     Runs the pipeline. Runs in the same process are serialized: a second request
     waits for the first to finish, so each run sees the history the previous one
     saved. Runs in different processes (the CLI next to the API) are kept
     consistent by the single locked history write in ``history.record_run``.
+
+    ``selection_mode="llm"`` lets a language model choose from a shortlist; the
+    result then also has ``selection`` metadata and a ``reason`` per pick.
+
+    :raises ValueError: for invalid selection options.
+    :raises LLMError: when the LLM mode cannot produce a checked answer. Past
+        evaluations are still saved; no new portfolio is.
     """
+    validate_options(selection_mode, llm_provider, llm_model)
+    model = None
+    if selection_mode == "llm":
+        require_api_key()  # fail before any slow work
+        model = llm_model or DEFAULT_LLM_MODEL
     async with _run_lock():
-        return await _generate_portfolio(stable_count, volatile_count, variance_percentile)
+        return await _generate_portfolio(
+            stable_count, volatile_count, variance_percentile, llm_provider, model
+        )
 
 
-async def _generate_portfolio(stable_count: int, volatile_count: int, variance_percentile: float):
+async def _generate_portfolio(
+    stable_count: int,
+    volatile_count: int,
+    variance_percentile: float,
+    llm_provider: str,
+    model: str | None,
+):
     """
     Full portfolio generation pipeline:
     1. Load history once
@@ -110,9 +175,12 @@ async def _generate_portfolio(stable_count: int, volatile_count: int, variance_p
     # Evaluated performance by record timestamp, saved with the run's other changes
     performance_by_timestamp = {}
 
-    async def save(portfolio=None, prices=None, picks=None):
+    async def save(portfolio=None, prices=None, picks=None, selection=None):
         if performance_by_timestamp or portfolio is not None:
-            await asyncio.to_thread(record_run, performance_by_timestamp, portfolio, prices, picks)
+            extra = {} if selection is None else {"selection": selection}
+            await asyncio.to_thread(
+                record_run, performance_by_timestamp, portfolio, prices, picks, **extra
+            )
 
     # 2. Get tradeable symbols
     valid_symbols = await asyncio.to_thread(get_tradeable_symbols, limit=TRADEABLE_UNIVERSE_SIZE)
@@ -183,6 +251,36 @@ async def _generate_portfolio(stable_count: int, volatile_count: int, variance_p
         await save()
         return {"error": "Could not find any coins with non-zero prices."}
 
+    # LLM mode: the quant picks above set the bucket counts and join the shortlist
+    selection = None
+    if model is not None:
+        try:
+            if used_mock():
+                raise LLMError(
+                    LLM_UNAVAILABLE,
+                    "Binance is unavailable; LLM selection does not run on mock data.",
+                )
+            chosen, selection = await _select_with_llm(
+                provider=llm_provider,
+                model=model,
+                available={"Stable": available_stable, "Volatile": available_volatile},
+                quant={"Stable": final_stable, "Volatile": final_volatile},
+                prices=prices,
+                scores=scores,
+                breakdowns=breakdowns,
+                market_data=market_data,
+                settings={
+                    "stable_count": stable_count,
+                    "volatile_count": volatile_count,
+                    "variance_percentile": variance_percentile,
+                },
+            )
+        except LLMError:
+            await save()
+            raise
+        final_stable, final_volatile = chosen["Stable"], chosen["Volatile"]
+        final_portfolio = final_stable + final_volatile
+
     is_mock = used_mock()
 
     # Build structured result
@@ -197,9 +295,13 @@ async def _generate_portfolio(stable_count: int, volatile_count: int, variance_p
         bucket_type = "Stable" if coin in stable_set else "Volatile"
         breakdown = breakdowns[coin]
         stats = bucket_stats[bucket_type][coin]
+        note = (
+            {} if selection is None
+            else {"selection_note": f"It was chosen by the model {model} from a shortlist."}
+        )
         explanation = {
             "summary": format_pick_explanation(
-                breakdown, stats, bucket_type, variance_percentile, display_name
+                breakdown, stats, bucket_type, variance_percentile, display_name, **note
             ),
             **breakdown,
             **stats,
@@ -214,13 +316,15 @@ async def _generate_portfolio(stable_count: int, volatile_count: int, variance_p
             "variance": market_data[coin]["variance"],
             "explanation": explanation,
         })
+        if selection is not None:
+            portfolio_items[-1]["reason"] = selection["reasons"][coin]
 
     if is_mock:
         await save()
     else:
-        await save(final_portfolio, prices, portfolio_items)
+        await save(final_portfolio, prices, portfolio_items, selection)
 
-    return {
+    result = {
         "evaluation_results": evaluation_results,
         "held_evaluations": held_evaluations,
         "news": news_items[:NEWS_DISPLAY_LIMIT],
@@ -228,3 +332,6 @@ async def _generate_portfolio(stable_count: int, volatile_count: int, variance_p
         "portfolio": portfolio_items,
         "mock": is_mock,
     }
+    if selection is not None:
+        result["selection"] = selection
+    return result

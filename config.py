@@ -17,3 +17,7 @@ if not BINANCE_API_KEY or not BINANCE_API_SECRET:
 def get_daily_coin_api_key() -> str:
     # Read on every call so tests and a changed environment take effect
     return os.getenv("DAILY_COIN_API_KEY") or ""
+
+
+def get_openrouter_api_key() -> str:
+    return (os.getenv("OPENROUTER_API_KEY") or "").strip()

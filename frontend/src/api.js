@@ -16,10 +16,10 @@ function errorMessageForStatus(status, fallback) {
   return fallback
 }
 
-// A 502 carries the upstream failure in `detail` (for example Binance being
-// unavailable); show it instead of the generic message.
+// A 502 or 503 carries the failure in `detail` (for example Binance being
+// unavailable, or no LLM key); show it instead of the generic message.
 async function errorMessageForResponse(res, fallback) {
-  if (res.status === 502) {
+  if (res.status === 502 || res.status === 503) {
     try {
       const body = await res.json()
       if (typeof body.detail === 'string') return body.detail
@@ -62,9 +62,14 @@ export function saveSettings(settings) {
   )
 }
 
-export function generatePortfolio(stable, volatile) {
+export function generatePortfolio(stable, volatile, { selectionMode, llmModel } = {}) {
+  const params = new URLSearchParams({ stable, volatile })
+  if (selectionMode === 'llm') {
+    params.set('selection_mode', 'llm')
+    if (llmModel) params.set('llm_model', llmModel)
+  }
   return request(
-    `/portfolio/generate?stable=${stable}&volatile=${volatile}`,
+    `/portfolio/generate?${params}`,
     { method: 'POST' },
     'Failed to generate portfolio. Make sure backend is running.',
   )

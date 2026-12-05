@@ -90,3 +90,21 @@ VADER_CRYPTO_LEXICON = {
     "scam": -3.0,
     "rekt": -2.5
 }
+
+# LLM selection mode (opt-in; the default mode is "quant")
+SELECTION_MODES = ("quant", "llm")
+LLM_PROVIDERS = ("openrouter",)
+# Free models are rate-limited and can be withdrawn at any time. Keep in step
+# with DEFAULT_LLM_MODEL in frontend/src/App.jsx.
+DEFAULT_LLM_MODEL = "nvidia/nemotron-3.5-super-vl:free"
+LLM_MODEL_PATTERN = r"^[A-Za-z0-9._:/@-]+$"
+LLM_MODEL_MAX_LENGTH = 120
+LLM_SHORTLIST_MULTIPLIER = 3  # candidates per bucket = this x the bucket's pick count
+LLM_MAX_ATTEMPTS = 2
+LLM_TEMPERATURE = 0.2
+LLM_TIMEOUT_SECONDS = 120
+LLM_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+LLM_HTTP_RETRY_DELAY_SECONDS = 2.0
+LLM_REASON_MAX_CHARS = 300
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_APP_TITLE = "Daily Coin"

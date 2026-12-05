@@ -1,8 +1,10 @@
 import asyncio
 import hmac
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -10,8 +12,14 @@ from slowapi.middleware import SlowAPIASGIMiddleware
 from slowapi.util import get_remote_address
 
 from config import get_daily_coin_api_key
-from constants import PORTFOLIO_COUNT_MAX, PORTFOLIO_GENERATE_RATE_LIMIT
+from constants import (
+    LLM_MODEL_MAX_LENGTH,
+    LLM_MODEL_PATTERN,
+    PORTFOLIO_COUNT_MAX,
+    PORTFOLIO_GENERATE_RATE_LIMIT,
+)
 from history import load_history
+from llm_client import LLM_KEY_MISSING, LLMError
 from portfolio_service import generate_portfolio as run_portfolio_generation
 from schemas import GenerateResponse, HistoryRecord
 from settings import SettingsModel, SettingsUpdate, load_settings
@@ -31,6 +39,16 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type", "Accept", "X-API-Key"],
 )
+
+@app.exception_handler(LLMError)
+async def llm_error_handler(request: Request, error: LLMError) -> JSONResponse:
+    code = (
+        status.HTTP_503_SERVICE_UNAVAILABLE
+        if error.code == LLM_KEY_MISSING
+        else status.HTTP_502_BAD_GATEWAY
+    )
+    return JSONResponse(status_code=code, content={"detail": error.message, "code": error.code})
+
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -68,7 +86,10 @@ async def get_portfolio_history():
 @app.post(
     "/api/portfolio/generate",
     response_model=GenerateResponse,
-    responses={502: {"description": "Binance data was unavailable; `detail` says what failed"}},
+    responses={
+        502: {"description": "Binance or the LLM failed; `detail` says what (LLM adds `code`)"},
+        503: {"description": "LLM selection was asked for but no provider key is configured"},
+    },
     dependencies=[Depends(require_api_key)],
 )
 @limiter.limit(PORTFOLIO_GENERATE_RATE_LIMIT)
@@ -79,6 +100,14 @@ async def generate_portfolio(
     ),
     volatile: int | None = Query(
         default=None, gt=0, le=PORTFOLIO_COUNT_MAX, description="Number of volatile coins to pick"
+    ),
+    selection_mode: Literal["quant", "llm"] = Query(
+        default="quant", description="Who picks the coins"
+    ),
+    llm_provider: Literal["openrouter"] = Query(default="openrouter"),
+    llm_model: str | None = Query(
+        default=None, min_length=1, max_length=LLM_MODEL_MAX_LENGTH, pattern=LLM_MODEL_PATTERN,
+        description="Model id that overrides the default (LLM mode only)",
     ),
 ):
     """
@@ -97,7 +126,10 @@ async def generate_portfolio(
     result = await run_portfolio_generation(
         stable_count=stable_val, 
         volatile_count=volatile_val,
-        variance_percentile=persistent_settings.variance_percentile
+        variance_percentile=persistent_settings.variance_percentile,
+        selection_mode=selection_mode,
+        llm_provider=llm_provider,
+        llm_model=llm_model,
     )
 
     if "error" in result:
@@ -105,7 +137,7 @@ async def generate_portfolio(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=result["error"])
 
     # Return only the API-relevant fields (strip internal data like 'scores', 'prices')
-    return {
+    response = {
         "evaluation_results": result.get("evaluation_results", []),
         "held_evaluations": result.get("held_evaluations", 0),
         "news": result.get("news", []),
@@ -113,3 +145,6 @@ async def generate_portfolio(
         "portfolio": result.get("portfolio", []),
         "mock": result.get("mock", False),
     }
+    if "selection" in result:
+        response["selection"] = result["selection"]
+    return response

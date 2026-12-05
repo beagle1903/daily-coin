@@ -122,7 +122,13 @@ def compute_bucket_stats(bucket_symbols, scores):
     return stats
 
 
-def format_pick_explanation(breakdown, bucket_stats, bucket_type, variance_percentile, display_name):
+SAMPLED_NOTE = "It was sampled with this weight, not chosen as a guaranteed top pick."
+
+
+def format_pick_explanation(
+    breakdown, bucket_stats, bucket_type, variance_percentile, display_name,
+    selection_note=SAMPLED_NOTE,
+):
     """Build the templated explanation paragraph for one pick."""
     parts = []
     percentile = int(round(variance_percentile if bucket_type == "Stable" else 100 - variance_percentile))
@@ -186,7 +192,7 @@ def format_pick_explanation(breakdown, bucket_stats, bucket_type, variance_perce
         macd_clause = "even with its signal (no MACD adjustment)"
     parts.append(f"MACD is {macd_clause}.")
 
-    parts.append("It was sampled with this weight, not chosen as a guaranteed top pick.")
+    parts.append(selection_note)
 
     unclamped = (
         breakdown.get("base", INITIAL_SCORE)

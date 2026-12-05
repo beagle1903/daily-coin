@@ -11,6 +11,39 @@ const COUNT_MAX = 50
 const DEFAULT_STABLE_COUNT = 3
 const DEFAULT_VOLATILE_COUNT = 6
 
+// Keep in step with DEFAULT_LLM_MODEL in constants.py.
+const DEFAULT_LLM_MODEL = 'nvidia/nemotron-3.5-super-vl:free'
+
+function coinNames(coins) {
+  return coins.map((coin) => coin.replace('USDT', '')).join(', ') || 'none'
+}
+
+// Model and replaced picks of an LLM run; `withReasons` adds each coin's reason
+// where there are no pick cards to carry it.
+function SelectionSummary({ selection, withReasons }) {
+  return (
+    <div className="selection-summary">
+      <p>
+        Picked by {selection.model} ({selection.provider}), shortlist of {selection.shortlist_size},
+        attempts: {selection.attempts}.
+      </p>
+      <p>
+        Quant picks replaced: {coinNames(selection.replaced)}. Added instead:{' '}
+        {coinNames(selection.added)}.
+      </p>
+      {withReasons && (
+        <ul>
+          {Object.entries(selection.reasons).map(([coin, reason]) => (
+            <li key={coin}>
+              <strong>{coin.replace('USDT', '')}</strong>: {reason}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 // Parse a count input and keep it inside the range the API accepts.
 function clampCount(value) {
   const parsed = parseInt(value, 10)
@@ -137,6 +170,10 @@ function App() {
   const [history, setHistory] = useState([])
   const [stableCount, setStableCount] = useState(DEFAULT_STABLE_COUNT)
   const [volatileCount, setVolatileCount] = useState(DEFAULT_VOLATILE_COUNT)
+  const [selectionMode, setSelectionMode] = useState('quant')
+  const [llmModel, setLlmModel] = useState(DEFAULT_LLM_MODEL)
+  // LLM metadata of the cards on screen (null for quant runs)
+  const [selection, setSelection] = useState(null)
   const [error, setError] = useState(null)
   const [isMock, setIsMock] = useState(false)
   // Where the cards on screen came from: { saved: true } = latest history record
@@ -158,8 +195,12 @@ function App() {
       await saveSettings({ stable_count: stableCount, volatile_count: volatileCount })
 
       // 2. Fetch the recommendations
-      const data = await requestPortfolio(stableCount, volatileCount)
+      const data = await requestPortfolio(stableCount, volatileCount, {
+        selectionMode,
+        llmModel: llmModel.trim(),
+      })
       setPortfolio(data.portfolio || [])
+      setSelection(data.selection || null)
       setIsMock(Boolean(data.mock))
       setPortfolioInfo({ saved: false, time: Date.now() })
       setNews(data.news || [])
@@ -205,6 +246,7 @@ function App() {
       const latest = sorted[0]
       if (latest?.picks?.length) {
         setPortfolio(latest.picks)
+        setSelection(latest.selection || null)
         setIsMock(false)
         setPortfolioInfo({ saved: true, time: latest.timestamp * 1000 })
       }
@@ -248,6 +290,31 @@ function App() {
               disabled={initializing}
               className="settings-input"
             />
+            <label htmlFor="mode-input">Selection:</label>
+            <select
+              id="mode-input"
+              value={selectionMode}
+              onChange={(e) => setSelectionMode(e.target.value)}
+              disabled={initializing}
+              className="settings-input mode-input"
+            >
+              <option value="quant">Quant</option>
+              <option value="llm">LLM (OpenRouter)</option>
+            </select>
+            {selectionMode === 'llm' && (
+              <>
+                <label htmlFor="model-input">Model:</label>
+                <input
+                  id="model-input"
+                  type="text"
+                  maxLength={120}
+                  value={llmModel}
+                  placeholder={DEFAULT_LLM_MODEL}
+                  onChange={(e) => setLlmModel(e.target.value)}
+                  className="settings-input model-input"
+                />
+              </>
+            )}
           </div>
           <button 
             onClick={generatePortfolio} 
@@ -301,6 +368,8 @@ function App() {
                 )}
               </h2>
               
+              {!loading && selection && <SelectionSummary selection={selection} />}
+
               {loading ? (
                 <div className="loading-spinner">
                   <div className="spinner"></div>
@@ -341,6 +410,7 @@ function App() {
                           </div>
                         )}
                       </div>
+                      {coin.reason && <p className="coin-explanation">{coin.reason}</p>}
                       {coin.explanation && <ScoreBreakdown explanation={coin.explanation} />}
                       {coin.explanation?.summary && (
                         <p className="coin-explanation">{coin.explanation.summary}</p>
@@ -374,6 +444,9 @@ function App() {
                             {record.evaluated ? 'Evaluated' : 'Pending Evaluation'}
                           </span>
                         </div>
+                        {record.selection && (
+                          <SelectionSummary selection={record.selection} withReasons />
+                        )}
                         <div className="history-picks">
                           {record.portfolio.map((coin) => {
                             const performance = record.performance?.[coin]
