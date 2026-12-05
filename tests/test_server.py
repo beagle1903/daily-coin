@@ -165,7 +165,7 @@ def test_generate_portfolio_with_params():
         response = client.post("/api/portfolio/generate?stable=2&volatile=4")
         assert response.status_code == 200
         # Verify the service was called with the query params
-        mock_gen.assert_called_once_with(stable_count=2, volatile_count=4, variance_percentile=33.3)
+        mock_gen.assert_called_once_with(stable_count=2, volatile_count=4, variance_percentile=33.3, selection_mode="quant", llm_provider="openrouter", llm_model=None)
 
 
 def test_generate_portfolio_error():
@@ -194,7 +194,7 @@ def test_generate_portfolio_uses_settings_fallback():
         response = client.post("/api/portfolio/generate")
         assert response.status_code == 200
         # Should use the settings values
-        mock_gen.assert_called_once_with(stable_count=5, volatile_count=8, variance_percentile=33.3)
+        mock_gen.assert_called_once_with(stable_count=5, volatile_count=8, variance_percentile=33.3, selection_mode="quant", llm_provider="openrouter", llm_model=None)
 
 
 def test_generate_portfolio_rejects_zero_stable():
@@ -349,7 +349,7 @@ def test_generate_portfolio_uses_stored_variance_percentile():
          patch("server.load_settings", return_value=stored):
         client.post("/api/portfolio/generate")
 
-    mock_gen.assert_called_once_with(stable_count=3, volatile_count=6, variance_percentile=45.0)
+    mock_gen.assert_called_once_with(stable_count=3, volatile_count=6, variance_percentile=45.0, selection_mode="quant", llm_provider="openrouter", llm_model=None)
 
 
 def test_history_keeps_old_records_without_picks_or_performance():

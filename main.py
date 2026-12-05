@@ -10,7 +10,8 @@ if sys.platform == "win32":
 
 import logging
 from datetime import datetime
-from typing import Optional
+from enum import Enum
+from typing import Annotated, Optional
 
 import typer
 from rich.console import Console
@@ -20,6 +21,8 @@ from rich.table import Table
 from constants import MIN_EVALUATION_AGE_SECONDS, PORTFOLIO_COUNT_MAX
 from formatting import format_price
 from history import load_history
+from llm_client import LLMError
+from llm_selection import validate_options
 from portfolio_service import generate_portfolio
 from settings import load_settings
 
@@ -38,13 +41,40 @@ def performance_table(title: str, performance: dict) -> Table:
         table.add_row(coin.replace("USDT", ""), f"[{color}]{p_change * 100:.2f}%[/{color}]")
     return table
 
-async def async_run_portfolio(stable_count: int, volatile_count: int, variance_percentile: float):
+class SelectionMode(str, Enum):
+    quant = "quant"
+    llm = "llm"
+
+
+class LLMProvider(str, Enum):
+    openrouter = "openrouter"
+
+
+def print_selection(selection: dict) -> None:
+    """Model, replaced picks and reasons of an LLM run."""
+    def names(coins):
+        return escape(", ".join(c.replace("USDT", "") for c in coins) or "none")
+
+    console.print(
+        f"Picked by {escape(selection['model'])} ({escape(selection['provider'])}), "
+        f"shortlist of {selection['shortlist_size']}, attempts: {selection['attempts']}."
+    )
+    console.print(f"Quant picks replaced: {names(selection['replaced'])}")
+    console.print(f"Added instead: {names(selection['added'])}")
+    for coin, reason in selection["reasons"].items():
+        console.print(f"[magenta]{escape(coin.replace('USDT', ''))}[/magenta]  {escape(reason)}")
+
+
+async def async_run_portfolio(
+    stable_count: int, volatile_count: int, variance_percentile: float, **selection_options
+):
     console.print("Checking for previous portfolios to evaluate...")
 
     result = await generate_portfolio(
         stable_count=stable_count,
         volatile_count=volatile_count,
         variance_percentile=variance_percentile,
+        **selection_options,
     )
 
     if "error" in result:
@@ -129,6 +159,9 @@ async def async_run_portfolio(stable_count: int, volatile_count: int, variance_p
         )
 
     console.print(p_table)
+    if result.get("selection"):
+        console.print("\n[bold yellow]LLM selection[/bold yellow]")
+        print_selection(result["selection"])
     console.print("\n[bold yellow]Why these picks[/bold yellow]")
     for item in portfolio_items:
         explanation = item.get("explanation") or {}
@@ -156,6 +189,16 @@ def run_portfolio(
         help="Percent of coins, lowest variance first, that form the stable bucket; "
              "above 0 and below 100 (default: saved settings)",
     ),
+    selection_mode: Annotated[
+        SelectionMode,
+        typer.Option(help="Who picks the coins: the score-based sampler or a language model"),
+    ] = SelectionMode.quant,
+    llm_provider: Annotated[
+        LLMProvider, typer.Option(help="Used in llm mode")
+    ] = LLMProvider.openrouter,
+    llm_model: Annotated[
+        Optional[str], typer.Option(help="Model id that overrides the default (llm mode)")
+    ] = None,
 ):
     """
     Evaluates the previous portfolio (if any) and generates a new portfolio of coins.
@@ -168,15 +211,29 @@ def run_portfolio(
             "must be above 0 and below 100", param_hint="--variance-percentile"
         )
 
+    try:
+        validate_options(selection_mode.value, llm_provider.value, llm_model)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from None
+
     settings = load_settings()
     console.print("[bold blue]Starting Crypto Portfolio Generator...[/bold blue]")
-    asyncio.run(async_run_portfolio(
-        stable_count=stable if stable is not None else settings.stable_count,
-        volatile_count=volatile if volatile is not None else settings.volatile_count,
-        variance_percentile=(
-            variance_percentile if variance_percentile is not None else settings.variance_percentile
-        ),
-    ))
+    try:
+        asyncio.run(async_run_portfolio(
+            stable_count=stable if stable is not None else settings.stable_count,
+            volatile_count=volatile if volatile is not None else settings.volatile_count,
+            variance_percentile=(
+                variance_percentile
+                if variance_percentile is not None
+                else settings.variance_percentile
+            ),
+            selection_mode=selection_mode.value,
+            llm_provider=llm_provider.value,
+            llm_model=llm_model,
+        ))
+    except LLMError as e:
+        console.print(f"[bold red]{e.code}:[/bold red] {escape(e.message)}")
+        raise typer.Exit(code=2) from None
 
 @app.command(name="history")
 def show_history():
@@ -194,6 +251,8 @@ def show_history():
         dt = datetime.fromtimestamp(record["timestamp"]).strftime('%Y-%m-%d %H:%M:%S')
         table = performance_table(f"Portfolio from {dt}", record["performance"])
         console.print(table)
+        if record.get("selection"):
+            print_selection(record["selection"])
         console.print("")
 @app.command(name="serve")
 def serve_api(

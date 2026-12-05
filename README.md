@@ -70,6 +70,18 @@ python main.py history
 
 Without options, `run` uses the settings saved in `settings.json` (the same ones the dashboard edits). The file is created the first time settings are saved from the dashboard; until then the defaults apply (3 stable, 6 volatile, lowest 33.3% of coins by variance count as stable).
 
+## LLM selection mode (opt-in)
+By default the app picks coins itself (`quant` mode). In `llm` mode a language model picks them instead, from a shortlist the scorer built: the top 3 x count priced coins of each bucket plus that run's quant picks. The model picks coins only, no weights, and every answer is checked in code (shortlisted ids, no repeats, exact count per bucket). One retry, then the run fails; it never falls back to the quant picks.
+
+Add `OPENROUTER_API_KEY=your_key` to `.env`, then:
+```bash
+python main.py run --selection-mode llm
+python main.py run --selection-mode llm --llm-model vendor/model-id
+```
+The dashboard has the same choice in its **Selection** control. The API takes `selection_mode`, `llm_provider` (`openrouter`) and `llm_model` query parameters on `POST /api/portfolio/generate`; errors carry `code`: `LLM_KEY_MISSING` (503), `LLM_UNAVAILABLE` or `LLM_INVALID_RESPONSE` (502). The CLI exits with code 2.
+
+The default model is `DEFAULT_LLM_MODEL` in `constants.py`. Free (`:free`) models are rate-limited and can be withdrawn at any time; pass another id if the default stops working. Coin data, your count settings and news headlines are sent to OpenRouter and the model provider; API keys for Binance are not.
+
 ## Running the web app
 ```bash
 # API (http://127.0.0.1:8000)

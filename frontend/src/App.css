@@ -49,6 +49,7 @@
 .settings-group {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
@@ -72,6 +73,24 @@
   padding: 4px 8px;
   font-size: 0.9rem;
   text-align: center;
+}
+
+.mode-input {
+  width: auto;
+}
+
+.model-input {
+  width: 260px;
+  max-width: 100%;
+  text-align: left;
+}
+
+.selection-summary {
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
 }
 
 .btn-primary {

@@ -68,6 +68,7 @@ def _new_record(
     portfolio: List[str],
     prices: Dict[str, float],
     picks: List[Dict[str, Any]] | None,
+    selection: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     record = {
         "timestamp": time.time(),
@@ -77,6 +78,8 @@ def _new_record(
     }
     if picks is not None:
         record["picks"] = picks
+    if selection is not None:
+        record["selection"] = selection
     return record
 
 
@@ -105,11 +108,13 @@ def record_run(
     portfolio: List[str] | None = None,
     prices: Dict[str, float] | None = None,
     picks: List[Dict[str, Any]] | None = None,
+    selection: Dict[str, Any] | None = None,
 ) -> None:
     """
     Save everything one pipeline run changes in a single locked read-modify-write:
     the performance of the records it evaluated (keyed by record timestamp) and,
-    when ``portfolio`` is given, the new record.
+    when ``portfolio`` is given, the new record. ``selection`` is the LLM mode's
+    metadata; it stays on the record after its ``picks`` are dropped.
 
     A record that is already marked evaluated in the file is left alone, so if two
     runs evaluated the same record (for example the CLI and the API at once), only
@@ -122,7 +127,7 @@ def record_run(
                 record["performance"] = performance
                 record["evaluated"] = True
         if portfolio is not None:
-            _append_record(history, _new_record(portfolio, prices or {}, picks))
+            _append_record(history, _new_record(portfolio, prices or {}, picks, selection))
         return _default_repo.clean_old_history_in_memory(history, _default_repo.ttl_seconds)
 
     _default_repo.update(mutate)

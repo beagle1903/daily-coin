@@ -216,7 +216,7 @@ def test_run_command_uses_saved_settings_by_default():
         result = runner.invoke(app, ["run"])
 
     assert result.exit_code == 0
-    mock_gen.assert_called_once_with(stable_count=4, volatile_count=7, variance_percentile=45.0)
+    mock_gen.assert_called_once_with(stable_count=4, volatile_count=7, variance_percentile=45.0, selection_mode="quant", llm_provider="openrouter", llm_model=None)
 
 
 def test_run_command_options_override_saved_settings():
@@ -225,7 +225,7 @@ def test_run_command_options_override_saved_settings():
         result = runner.invoke(app, ["run", "--stable", "2", "--variance-percentile", "20"])
 
     assert result.exit_code == 0
-    mock_gen.assert_called_once_with(stable_count=2, volatile_count=7, variance_percentile=20.0)
+    mock_gen.assert_called_once_with(stable_count=2, volatile_count=7, variance_percentile=20.0, selection_mode="quant", llm_provider="openrouter", llm_model=None)
 
 
 def test_run_command_rejects_out_of_range_options():

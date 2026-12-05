@@ -34,3 +34,8 @@
 **Context:** Users could not see why a coin was picked. Shipped in #19; the long design spec and implementation plan were removed in #44 (they remain in git history).
 **Decision:** `load_coin_scores` returns a per-coin breakdown (base, history, news, RSI, MACD) from the same pass that produces the scores, and `compute_bucket_stats` adds rank and average within the coin's variance bucket. `format_pick_explanation` turns that into a templated paragraph; there is no second ranking path and no LLM. `pick_portfolio` still samples by weight, so the text says a pick was sampled, not that it was the top score.
 **Consequences:** CLI and dashboard show the same fields and wording. The spec kept explanations out of `history.json`; since #30 the newest history record stores the full picks (including explanations) so the dashboard can show the last saved portfolio without generating a new one.
+
+## 008 - Opt-in LLM selection mode
+**Context:** Selection is score-weighted random sampling. A language model can weigh score, momentum and news together and explain its choice (#73). This narrows ADR 007's "no LLM": that still holds for scoring, explanations' score text and the default mode.
+**Decision:** `selection_mode="llm"` runs the same pipeline and quant selection, then asks a model (OpenRouter) to choose from a shortlist. Code checks every answer; one retry, then a typed error with no fallback to quant picks. No weights, because history evaluation does not use them. No SDK: the client uses the standard library.
+**Consequences:** Runs need a third-party key and can fail on rate limits or withdrawn free models. LLM picks influence later quant scores through history. The run lock is held during the model call.
