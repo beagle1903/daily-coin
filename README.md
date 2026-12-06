@@ -95,8 +95,9 @@ npm run dev
 ## Tests and lint
 ```bash
 python -m pytest                              # all tests
+python -m pytest --cov                        # with coverage; fails below fail_under in pyproject.toml (CI does this)
 python -m pytest tests/test_logic.py::test_x  # one test
-python -m ruff check .                        # lint (CI runs ruff + pytest)
+python -m ruff check .                        # lint (CI runs ruff + pytest with coverage)
 cd frontend && npm run lint                   # frontend lint (oxlint)
 ```
 
