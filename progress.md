@@ -22,6 +22,8 @@
 See GitHub Issues. Do not use `tasks.json`. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: #20 vs BTC, #21 constraints, #22 hold vs regenerate, #23 daily digest (suggested order). Icebox: #13 database storage — do not implement until a multi-user requirement exists in `docs/context.md`.
 
 ## Last session
+#75 on branch `issue-75-run-cli-llm-arg`: `/run-cli` skill takes an optional `llm` argument (`--selection-mode llm`, needs `OPENROUTER_API_KEY`); no argument stays quant. Skill file only.
+
 #28–#34 and #42–#44 merged via PRs #46–#55. #39 (CI for the frontend, consistent Python version) on branch `issue-39-ci-frontend-python`: new frontend CI job, Python job as a 3.10/3.12 matrix, pip and npm caching, ruff `I` and `B` rules enabled (imports re-sorted, no `B` findings). Docs state 3.10+ as the supported minimum.
 
 #38 on branch `issue-38-frontend-api-url`: frontend calls relative `/api` (Vite proxy, target `DAILY_COIN_API_TARGET`; `VITE_API_BASE` override), fetches live in `frontend/src/api.js`, inline styles moved to `App.css`. `oxlint` is clean. CORS in `server.py` is kept (tested, needed for `VITE_API_BASE`).
