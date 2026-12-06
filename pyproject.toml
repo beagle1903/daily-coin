@@ -6,3 +6,13 @@ exclude = ["venv", ".venv"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B"]
 ignore = ["E501", "E701"]
+
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*", "venv/*", ".venv/*"]
+
+[tool.coverage.report]
+# CI fails below this total. Measured at 96% when added; raise it as coverage grows.
+fail_under = 95
+show_missing = true
+skip_covered = true

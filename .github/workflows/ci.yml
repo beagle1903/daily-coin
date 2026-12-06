@@ -23,8 +23,8 @@ jobs:
         run: pip install -r requirements-dev.txt
       - name: Lint
         run: ruff check .
-      - name: Test
-        run: python -m pytest
+      - name: Test (fails below the coverage minimum in pyproject.toml)
+        run: python -m pytest --cov
 
   frontend:
     name: Frontend
