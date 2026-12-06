@@ -1,6 +1,6 @@
 # Runtime dependencies for the CLI and the API server. Every package is pinned.
 # Test and lint tools live in requirements-dev.txt.
-typer==0.29.2
+typer==0.29.3
 rich==15.0.0
 pydantic==2.14.4
 python-binance==1.0.37
@@ -9,6 +9,6 @@ feedparser==6.0.14
 vaderSentiment==3.3.2
 fastapi==0.165.0
 uvicorn==0.54.0
-filelock==4.2.12
+filelock==4.3.2
 numpy==2.5.5
 slowapi==0.1.10
