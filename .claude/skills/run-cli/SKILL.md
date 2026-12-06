@@ -1,10 +1,19 @@
 ---
 name: run-cli
-description: Run the daily-coin CLI (`main.py run`) and show the results. Use when asked to run the CLI, generate or print the portfolio, or check the current picks.
+description: Run the daily-coin CLI (`main.py run`) and show the results. Optional argument `llm` runs LLM selection mode; no argument means quant. Use when asked to run the CLI, generate or print the portfolio, or check the current picks.
 ---
 # Run the CLI and show the results
 
 Run the portfolio generator for real and report what it printed. Do not run pytest or import functions instead.
+
+## Argument
+
+- No argument: quant mode (the default), `main.py run`.
+- `llm`: LLM selection mode, `main.py run --selection-mode llm`. Needs `OPENROUTER_API_KEY` in `.env` or the environment; without it the CLI prints an error code and exits with code 2, so report that and stop.
+- Optional extras after `llm`: `--llm-model <id>` overrides the default model. Pass through any other `main.py run` flags the user gives (`--stable`, `--volatile`, `--variance-percentile`).
+- Any other argument: say it is not recognized (only `llm` or nothing) and ask what they meant.
+
+Below, `main.py run` stands for the command with the flags chosen here.
 
 ## Steps
 
@@ -16,6 +25,7 @@ Run the portfolio generator for real and report what it printed. Do not run pyte
    - Past portfolio performance (if one was evaluated): coin and change %.
    - News sentiment rows (coin, bullish/bearish, score adjustment).
    - The new portfolio table: coin, Stable/Volatile, entry price, score.
+   - LLM mode only: the "LLM selection" section: model and provider, shortlist size, attempts, which quant picks were replaced, what was added instead, and each added pick's reason. The score column is still the quant heuristic score, so say that.
    - Any pick whose score is low and why (past-pick penalty, bearish news), taken from "Why these picks".
 
 ## Data source (say which one was used)
@@ -26,5 +36,6 @@ Run the portfolio generator for real and report what it printed. Do not run pyte
 
 ## Variants
 
+- LLM mode makes a paid OpenRouter call.
 - Past results only: `main.py history`.
 - Other commands: `main.py --help` (`run`, `history`, `serve`).
