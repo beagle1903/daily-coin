@@ -94,12 +94,15 @@ def test_record_run_saves_evaluations_and_new_record_together(tmp_path, monkeypa
            "entry_prices": {"BTCUSDT": 1.0}, "evaluated": False, "picks": [{"coin": "BTCUSDT"}]}
     save_history([old])
 
-    record_run({old["timestamp"]: {"BTCUSDT": 0.1}}, ["ETHUSDT"], {"ETHUSDT": 2.0}, [{"coin": "ETHUSDT"}])
+    evaluation = {"performance": {"BTCUSDT": 0.1}, "portfolio_return": 0.1, "btc_return": 0.1}
+    record_run({old["timestamp"]: evaluation}, ["ETHUSDT"], {"ETHUSDT": 2.0}, [{"coin": "ETHUSDT"}])
 
     saved = load_history()
     assert len(saved) == 2
     assert saved[0]["evaluated"] is True
     assert saved[0]["performance"] == {"BTCUSDT": 0.1}
+    assert saved[0]["portfolio_return"] == 0.1
+    assert saved[0]["btc_return"] == 0.1
     assert "picks" not in saved[0]
     assert saved[1]["portfolio"] == ["ETHUSDT"]
     assert saved[1]["picks"] == [{"coin": "ETHUSDT"}]
@@ -114,7 +117,7 @@ def test_record_run_does_not_overwrite_an_earlier_evaluation(tmp_path, monkeypat
     save_history([{"timestamp": ts, "portfolio": ["BTCUSDT"], "entry_prices": {"BTCUSDT": 1.0},
                    "evaluated": True, "performance": {"BTCUSDT": 0.1}}])
 
-    record_run({ts: {"BTCUSDT": -0.5}})
+    record_run({ts: {"performance": {"BTCUSDT": -0.5}}})
 
     assert load_history()[0]["performance"] == {"BTCUSDT": 0.1}
 

@@ -19,7 +19,7 @@ To provide a fast way to generate a cryptocurrency portfolio (3 stable and 6 vol
 Tracked as GitHub issues. Suggested order: explainability, then strategy vs BTC, then the rest.
 
 1. **Explain each pick:** Shipped in #19 (CLI `run` + dashboard cards). Remaining backlog starts at strategy vs BTC.
-2. **Strategy vs BTC:** After each run, show how the previous portfolio performed versus Bitcoin (or versus holding the last basket).
+2. **Strategy vs BTC:** Shipped in #20. Each evaluated portfolio's equal-weight return is shown next to holding BTC over the same interval (CLI `run`/`history`, dashboard). Records saved before #20, or with a missing BTC price, show BTC as unavailable.
 3. **Constraints / diversification:** User constraints (never pick X, always include BTC) and/or theme caps so variance split does not yield a clustered basket. See `docs/crypto_coin_mental_models_and_grouping_report.md`.
 4. **Hold vs regenerate:** Optional mode that keeps winners and only replaces losers instead of a fresh 9 coins every `run`.
 5. **Scheduled daily digest:** Unattended daily run that writes history and prints or sends a one-pager.

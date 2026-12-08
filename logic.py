@@ -1,6 +1,7 @@
 import random
 
 from constants import (
+    BENCHMARK_SYMBOL,
     DEFAULT_STABLE_COUNT,
     DEFAULT_VOLATILE_COUNT,
     INITIAL_SCORE,
@@ -235,10 +236,35 @@ def pick_portfolio(available_stable, available_volatile, scores, stable_count=DE
     
     return stable_picks, volatile_picks
 
+def portfolio_return(performance):
+    """Equal-weight return of one evaluated portfolio, or None when it has no coins."""
+    if not performance:
+        return None
+    return sum(performance.values()) / len(performance)
+
+
+def benchmark_return(entry_prices, current_prices, symbol=BENCHMARK_SYMBOL):
+    """
+    Return of holding ``symbol`` over the same interval as a saved portfolio.
+
+    None when either price is missing or not positive (older records without a
+    saved benchmark price, or a failed fetch), so a missing price is never read
+    as a -100% loss.
+    """
+    entry = entry_prices.get(symbol, 0)
+    current = current_prices.get(symbol, 0)
+    if entry > 0 and current > 0:
+        return (current - entry) / entry
+    return None
+
+
 def evaluate_performance(unevaluated_records, current_prices, history, tradeable_symbols=None):
     """
     Pure function that evaluates the performance of unevaluated past records.
-    
+
+    Each result also has ``portfolio_return`` (equal-weight average) and
+    ``btc_return`` (holding BTC over the same interval, None if a price is missing).
+
     :param unevaluated_records: List of unevaluated history records
     :param current_prices: Dict of coin symbol -> current price
     :param history: The complete list of history records to be updated
@@ -252,11 +278,11 @@ def evaluate_performance(unevaluated_records, current_prices, history, tradeable
 
     results = []
     updated_history = [dict(r) for r in history]
-    
+
     for record in unevaluated_records:
         portfolio = record["portfolio"]
         old_prices = record["entry_prices"]
-        
+
         performance = {}
         for coin in portfolio:
             old_p = old_prices.get(coin, 0)
@@ -272,16 +298,18 @@ def evaluate_performance(unevaluated_records, current_prices, history, tradeable
                     performance[coin] = 0.0
             else:
                 performance[coin] = 0.0
-                
+
+        evaluation = {
+            "performance": performance,
+            "portfolio_return": portfolio_return(performance),
+            "btc_return": benchmark_return(old_prices, current_prices),
+        }
         for r in updated_history:
             if r.get("timestamp") == record["timestamp"]:
-                r["performance"] = performance
+                r.update(evaluation)
                 r["evaluated"] = True
                 break
-                
-        results.append({
-            "timestamp": record["timestamp"],
-            "performance": performance
-        })
-        
+
+        results.append({"timestamp": record["timestamp"], **evaluation})
+
     return updated_history, results

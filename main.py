@@ -23,6 +23,7 @@ from formatting import format_price
 from history import load_history
 from llm_client import LLMError
 from llm_selection import validate_options
+from logic import portfolio_return
 from portfolio_service import generate_portfolio
 from settings import load_settings
 
@@ -40,6 +41,34 @@ def performance_table(title: str, performance: dict) -> Table:
         color = "green" if p_change > 0 else "red"
         table.add_row(coin.replace("USDT", ""), f"[{color}]{p_change * 100:.2f}%[/{color}]")
     return table
+
+def _signed_percent(value: float) -> str:
+    color = "green" if value > 0 else "red"
+    return f"[{color}]{value * 100:+.2f}%[/{color}]"
+
+
+def print_btc_comparison(evaluation: dict) -> None:
+    """
+    One line comparing a portfolio's average return with holding BTC over the
+    same interval. Older records have no ``portfolio_return``, so it is
+    recomputed from ``performance``; a missing BTC price prints as unavailable.
+    """
+    average = evaluation.get("portfolio_return")
+    if average is None:
+        average = portfolio_return(evaluation.get("performance") or {})
+    if average is None:
+        return
+    btc = evaluation.get("btc_return")
+    if btc is None:
+        console.print(f"Portfolio {_signed_percent(average)}, BTC: price unavailable")
+        return
+    diff = (average - btc) * 100
+    verdict = "beat" if diff > 0 else "trailed"
+    console.print(
+        f"Portfolio {_signed_percent(average)} vs BTC {_signed_percent(btc)}: "
+        f"{verdict} BTC by {abs(diff):.2f} pts"
+    )
+
 
 class SelectionMode(str, Enum):
     quant = "quant"
@@ -95,6 +124,7 @@ async def async_run_portfolio(
         for res in evaluation_results:
             table = performance_table("Past Portfolio Performance", res["performance"])
             console.print(table)
+            print_btc_comparison(res)
     elif is_mock:
         console.print("Past portfolios are not evaluated against mock prices.")
     elif not result.get("held_evaluations"):
@@ -251,6 +281,7 @@ def show_history():
         dt = datetime.fromtimestamp(record["timestamp"]).strftime('%Y-%m-%d %H:%M:%S')
         table = performance_table(f"Portfolio from {dt}", record["performance"])
         console.print(table)
+        print_btc_comparison(record)
         if record.get("selection"):
             print_selection(record["selection"])
         console.print("")

@@ -139,6 +139,45 @@ def test_history_command():
         assert "ETH" in result.output
 
 
+def test_history_command_compares_with_btc():
+    base = {"portfolio": ["ETHUSDT"], "entry_prices": {}, "evaluated": True}
+    mock_history = [
+        {**base, "timestamp": 1, "performance": {"ETHUSDT": 0.03},
+         "portfolio_return": 0.03, "btc_return": 0.01},
+        {**base, "timestamp": 2, "performance": {"ETHUSDT": -0.02},
+         "portfolio_return": -0.02, "btc_return": 0.01},
+        # Older record: no saved returns, average recomputed, BTC unknown
+        {**base, "timestamp": 3, "performance": {"ETHUSDT": 0.04}},
+    ]
+    with patch("main.load_history", return_value=mock_history):
+        result = runner.invoke(app, ["history"])
+
+    assert result.exit_code == 0
+    assert "beat BTC by 2.00 pts" in result.output
+    assert "trailed BTC by 3.00 pts" in result.output
+    assert "+4.00%, BTC: price unavailable" in result.output
+    assert "-100" not in result.output
+
+
+def test_run_command_prints_btc_comparison_for_evaluations():
+    result_payload = {
+        "evaluation_results": [
+            {"timestamp": 1, "performance": {"ETHUSDT": 0.05},
+             "portfolio_return": 0.05, "btc_return": None},
+        ],
+        "held_evaluations": 0,
+        "news": [],
+        "sentiment_impacts": [],
+        "portfolio": [],
+        "mock": False,
+    }
+    with patch("main.generate_portfolio", AsyncMock(return_value=result_payload)):
+        result = runner.invoke(app, ["run"])
+
+    assert result.exit_code == 0
+    assert "BTC: price unavailable" in result.output
+
+
 def test_run_command_shows_mock_notice():
     mock_portfolio_result = {
         "evaluation_results": [],

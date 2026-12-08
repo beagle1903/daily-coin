@@ -369,6 +369,19 @@
   margin-bottom: 12px;
 }
 
+.btc-comparison {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+}
+
+.btc-comparison .muted {
+  font-style: italic;
+}
+
 .history-picks {
   display: flex;
   flex-wrap: wrap;

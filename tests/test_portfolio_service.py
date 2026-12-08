@@ -1,6 +1,8 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from constants import MIN_EVALUATION_AGE_SECONDS
 from portfolio_service import generate_portfolio
 
@@ -125,6 +127,45 @@ def test_real_run_evaluates_and_saves_history(tmp_path, monkeypatch):
     assert len(saved) == 2
     assert saved[0]["evaluated"] is True
     assert saved[1]["evaluated"] is False
+
+
+def test_run_compares_past_portfolio_with_btc_and_saves_btc_entry(tmp_path, monkeypatch):
+    """BTC is priced for the comparison and its entry price saved even when it is not in the universe."""
+    import json
+
+    market_data = {
+        "ETHUSDT": {"variance": 0.01, "rsi": 50.0, "macd": 0.0, "signal": 0.0},
+        "SOLUSDT": {"variance": 0.10, "rsi": 50.0, "macd": 0.0, "signal": 0.0},
+    }
+    all_prices = {"BTCUSDT": 52500.0, "ETHUSDT": 2200.0, "SOLUSDT": 100.0}
+    requested = []
+
+    def fake_prices(symbols):
+        requested.append(list(symbols))
+        return {s: all_prices[s] for s in symbols if s in all_prices}
+
+    history_file = tmp_path / "history.json"
+    pending = _pending_record()
+    pending["portfolio"] = ["ETHUSDT"]  # BTC only as the benchmark
+    _use_history_file(monkeypatch, history_file, [pending])
+
+    with patch("portfolio_service.get_tradeable_symbols", return_value=list(market_data)), \
+         patch("portfolio_service.get_latest_news", AsyncMock(return_value=[])), \
+         patch("portfolio_service.fetch_all_market_data", AsyncMock(return_value=market_data)), \
+         patch("portfolio_service.get_current_prices", side_effect=fake_prices):
+        result = asyncio.run(
+            generate_portfolio(stable_count=1, volatile_count=1, variance_percentile=50.0)
+        )
+
+    evaluation = result["evaluation_results"][0]
+    assert "BTCUSDT" in requested[0]
+    assert evaluation["portfolio_return"] == pytest.approx(0.10)
+    assert evaluation["btc_return"] == pytest.approx(0.05)
+    saved = json.loads(history_file.read_text())
+    assert saved[0]["portfolio_return"] == pytest.approx(0.10)
+    assert saved[0]["btc_return"] == pytest.approx(0.05)
+    assert saved[1]["entry_prices"]["BTCUSDT"] == 52500.0
+    assert "BTCUSDT" not in saved[1]["portfolio"]
 
 
 def test_mock_fallback_after_evaluation_skips_new_record(tmp_path, monkeypatch):
