@@ -1,11 +1,13 @@
 import pytest
 
 from logic import (
+    benchmark_return,
     compute_bucket_stats,
     evaluate_performance,
     format_pick_explanation,
     load_coin_scores,
     pick_portfolio,
+    portfolio_return,
 )
 
 
@@ -105,6 +107,54 @@ def test_evaluate_performance():
     
     assert updated_history[0]["evaluated"] is True
     assert updated_history[0]["performance"] == perf
+    expected_average = (0.10 - 0.10 - 1.0) / 3
+    assert results[0]["portfolio_return"] == pytest.approx(expected_average)
+    assert results[0]["btc_return"] == pytest.approx(0.10)
+    assert updated_history[0]["portfolio_return"] == pytest.approx(expected_average)
+    assert updated_history[0]["btc_return"] == pytest.approx(0.10)
+
+
+def test_evaluate_performance_compares_with_btc_outside_the_portfolio():
+    record = {
+        "timestamp": 1,
+        "portfolio": ["ETHUSDT", "SOLUSDT"],
+        "entry_prices": {"ETHUSDT": 100.0, "SOLUSDT": 10.0, "BTCUSDT": 50000.0},
+    }
+    current_prices = {"ETHUSDT": 110.0, "SOLUSDT": 12.0, "BTCUSDT": 52500.0}
+
+    _, results = evaluate_performance([record], current_prices, [dict(record)])
+
+    assert results[0]["portfolio_return"] == pytest.approx((0.10 + 0.20) / 2)
+    assert results[0]["btc_return"] == pytest.approx(0.05)
+    assert "BTCUSDT" not in results[0]["performance"]
+
+
+@pytest.mark.parametrize(
+    "entry_prices, current_prices",
+    [
+        ({"ETHUSDT": 100.0}, {"ETHUSDT": 110.0, "BTCUSDT": 50000.0}),  # older record, no BTC entry
+        ({"ETHUSDT": 100.0, "BTCUSDT": 50000.0}, {"ETHUSDT": 110.0}),  # BTC fetch failed
+        ({"ETHUSDT": 100.0, "BTCUSDT": 50000.0}, {"ETHUSDT": 110.0, "BTCUSDT": 0.0}),
+    ],
+)
+def test_missing_btc_price_gives_no_btc_return_not_a_loss(entry_prices, current_prices):
+    record = {"timestamp": 1, "portfolio": ["ETHUSDT"], "entry_prices": entry_prices}
+
+    updated, results = evaluate_performance([record], current_prices, [dict(record)], ["ETHUSDT", "BTCUSDT"])
+
+    assert results[0]["btc_return"] is None
+    assert results[0]["portfolio_return"] == pytest.approx(0.10)
+    assert updated[0]["btc_return"] is None
+
+
+def test_portfolio_return_of_empty_performance_is_none():
+    assert portfolio_return({}) is None
+    assert portfolio_return({"A": 0.1, "B": -0.3}) == pytest.approx(-0.1)
+
+
+def test_benchmark_return_uses_the_given_symbol():
+    assert benchmark_return({"ETHUSDT": 10.0}, {"ETHUSDT": 9.0}, symbol="ETHUSDT") == pytest.approx(-0.1)
+    assert benchmark_return({}, {}) is None
 
 def test_pick_portfolio_empty():
     stable_picks, volatile_picks = pick_portfolio([], [], {}, stable_count=1, volatile_count=2)

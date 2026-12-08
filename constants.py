@@ -65,6 +65,8 @@ PORTFOLIO_GENERATE_RATE_LIMIT = "10/minute"
 # A saved portfolio is only evaluated once it is at least this old. Younger records
 # stay pending, so quick re-runs do not feed ~0% changes into the history adjustment.
 MIN_EVALUATION_AGE_SECONDS = 3600  # 1 hour
+# Evaluated portfolios are compared with holding this coin over the same interval
+BENCHMARK_SYMBOL = "BTCUSDT"
 # Saved portfolios older than this are dropped from history.json.
 HISTORY_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
 

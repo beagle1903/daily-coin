@@ -84,6 +84,41 @@ function averageChange(performance) {
   return values.reduce((sum, value) => sum + value, 0) / values.length
 }
 
+// One line comparing an evaluated portfolio's average with holding BTC over the
+// same interval. Older records have no saved return, so it is recomputed from
+// the per-coin changes; a missing BTC price shows as unavailable, never as -100%.
+function BtcComparison({ evaluation }) {
+  const performance = evaluation.performance || {}
+  if (Object.keys(performance).length === 0) return null
+  const average = Number.isFinite(evaluation.portfolio_return)
+    ? evaluation.portfolio_return
+    : averageChange(performance)
+  const btc = evaluation.btc_return
+  const tone = (value) => `gain-indicator ${value >= 0 ? 'up' : 'down'}`
+  return (
+    <div className="btc-comparison">
+      <span>
+        Portfolio <span className={tone(average)}>{formatPercent(average)}</span>
+      </span>
+      {Number.isFinite(btc) ? (
+        <>
+          <span>
+            BTC <span className={tone(btc)}>{formatPercent(btc)}</span>
+          </span>
+          <span>
+            {average > btc ? 'Beat' : 'Trailed'} BTC by{' '}
+            <span className={tone(average - btc)}>
+              {(Math.abs(average - btc) * 100).toFixed(2)} pts
+            </span>
+          </span>
+        </>
+      ) : (
+        <span className="muted">BTC: price unavailable</span>
+      )}
+    </div>
+  )
+}
+
 // Components that add up to a pick's score, in the order the pipeline applies them.
 const BREAKDOWN_ROWS = [
   ['Base', 'base'],
@@ -116,7 +151,7 @@ function ScoreBreakdown({ explanation }) {
 }
 
 // Shown after a run that evaluated past portfolios: one row per portfolio with
-// its average change and the per-coin changes.
+// its average change, the comparison with BTC and the per-coin changes.
 function EvaluationSummary({ results, held }) {
   return (
     <section className="glass-panel" aria-label="Just evaluated">
@@ -139,6 +174,7 @@ function EvaluationSummary({ results, held }) {
                     Avg {formatPercent(average)}
                   </span>
                 </div>
+                <BtcComparison evaluation={result} />
                 <div className="history-picks">
                   {Object.entries(result.performance).map(([coin, change]) => (
                     <div key={coin} className="pick-pill">
@@ -444,6 +480,7 @@ function App() {
                             {record.evaluated ? 'Evaluated' : 'Pending Evaluation'}
                           </span>
                         </div>
+                        {record.evaluated && <BtcComparison evaluation={record} />}
                         {record.selection && (
                           <SelectionSummary selection={record.selection} withReasons />
                         )}

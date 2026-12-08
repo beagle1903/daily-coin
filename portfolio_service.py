@@ -11,6 +11,7 @@ from binance_client import (
     mock_serve_count,
 )
 from constants import (
+    BENCHMARK_SYMBOL,
     DEFAULT_LLM_MODEL,
     DEFAULT_VARIANCE_PERCENTILE,
     MIN_EVALUATION_AGE_SECONDS,
@@ -172,14 +173,14 @@ async def _generate_portfolio(
     )
     held_evaluations = len(get_unevaluated_records(history=history)) - len(unevaluated)
     evaluation_results = []
-    # Evaluated performance by record timestamp, saved with the run's other changes
-    performance_by_timestamp = {}
+    # Evaluations by record timestamp, saved with the run's other changes
+    evaluations_by_timestamp = {}
 
     async def save(portfolio=None, prices=None, picks=None, selection=None):
-        if performance_by_timestamp or portfolio is not None:
+        if evaluations_by_timestamp or portfolio is not None:
             extra = {} if selection is None else {"selection": selection}
             await asyncio.to_thread(
-                record_run, performance_by_timestamp, portfolio, prices, picks, **extra
+                record_run, evaluations_by_timestamp, portfolio, prices, picks, **extra
             )
 
     # 2. Get tradeable symbols
@@ -188,7 +189,8 @@ async def _generate_portfolio(
         return {"error": "Could not fetch valid symbols from Binance."}
 
     if unevaluated and not used_mock():
-        all_coins = set()
+        # The benchmark is priced too, to compare each portfolio with holding BTC
+        all_coins = {BENCHMARK_SYMBOL}
         for record in unevaluated:
             all_coins.update(record["portfolio"])
 
@@ -197,7 +199,9 @@ async def _generate_portfolio(
         if not used_mock():
             updated_history, results = evaluate_performance(unevaluated, current_prices, history, valid_symbols)
             evaluation_results = results
-            performance_by_timestamp = {r["timestamp"]: r["performance"] for r in results}
+            evaluations_by_timestamp = {
+                r["timestamp"]: {k: v for k, v in r.items() if k != "timestamp"} for r in results
+            }
             # Score this run with the new results; they are saved at the end
             history = updated_history
 
@@ -239,7 +243,11 @@ async def _generate_portfolio(
     #    remaining candidates by score
     picked = set(stable_picks + volatile_picks)
     prices = await asyncio.to_thread(get_current_prices, stable_picks + volatile_picks)
+    # The benchmark's entry price is saved with the record even if BTC is not in
+    # the universe, so the next evaluation can compare against it
     remaining = [s for s in universe if s not in picked]
+    if BENCHMARK_SYMBOL not in picked and BENCHMARK_SYMBOL not in remaining:
+        remaining.append(BENCHMARK_SYMBOL)
     if remaining:
         prices.update(await asyncio.to_thread(get_current_prices, remaining))
 

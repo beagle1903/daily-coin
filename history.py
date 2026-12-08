@@ -104,7 +104,7 @@ def add_portfolio_record(
 
 
 def record_run(
-    performance_by_timestamp: Dict[float, Dict[str, float]],
+    evaluations_by_timestamp: Dict[float, Dict[str, Any]],
     portfolio: List[str] | None = None,
     prices: Dict[str, float] | None = None,
     picks: List[Dict[str, Any]] | None = None,
@@ -112,7 +112,8 @@ def record_run(
 ) -> None:
     """
     Save everything one pipeline run changes in a single locked read-modify-write:
-    the performance of the records it evaluated (keyed by record timestamp) and,
+    the evaluation of the records it evaluated (keyed by record timestamp; the
+    fields ``performance``, ``portfolio_return`` and ``btc_return``) and,
     when ``portfolio`` is given, the new record. ``selection`` is the LLM mode's
     metadata; it stays on the record after its ``picks`` are dropped.
 
@@ -122,9 +123,9 @@ def record_run(
     """
     def mutate(history: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         for record in history:
-            performance = performance_by_timestamp.get(record.get("timestamp"))
-            if performance is not None and not record.get("evaluated", False):
-                record["performance"] = performance
+            evaluation = evaluations_by_timestamp.get(record.get("timestamp"))
+            if evaluation is not None and not record.get("evaluated", False):
+                record.update(evaluation)
                 record["evaluated"] = True
         if portfolio is not None:
             _append_record(history, _new_record(portfolio, prices or {}, picks, selection))

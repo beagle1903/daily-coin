@@ -71,8 +71,16 @@ class SentimentImpact(BaseModel):
 
 
 class EvaluationResult(BaseModel):
+    """
+    One evaluated portfolio. ``portfolio_return`` is the equal-weight average;
+    ``btc_return`` is holding BTC over the same interval, None when a BTC price
+    was missing.
+    """
+
     timestamp: float
     performance: dict[str, float]
+    portfolio_return: float | None = None
+    btc_return: float | None = None
 
 
 class HistoryRecord(BaseModel):
@@ -85,6 +93,8 @@ class HistoryRecord(BaseModel):
     entry_prices: dict[str, float] = {}
     evaluated: bool = False
     performance: dict[str, float] | None = None
+    portfolio_return: float | None = None
+    btc_return: float | None = None
     picks: list[Pick] | None = None
     selection: Selection | None = _llm_only()
 
