@@ -300,6 +300,17 @@ async def _generate_portfolio(
             volatile_picks, available_volatile, volatile_count, prices, scores,
             [c for c in volatile_picks if c in constraints.include], cap,
         )
+        # With constraints a bucket must be filled, also after unpriced coins drop out
+        if constraints.active:
+            for bucket, final, count in (
+                ("Stable", final_stable, stable_count),
+                ("Volatile", final_volatile, volatile_count),
+            ):
+                if len(final) < count:
+                    raise ConstraintError(
+                        f"The {bucket} bucket can fill only {len(final)} of {count} picks "
+                        "with coins that have a current price under the constraints."
+                    )
     except ConstraintError:
         await save()
         raise

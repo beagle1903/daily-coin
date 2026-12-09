@@ -197,6 +197,25 @@ def test_generate_raises_when_constraints_cannot_be_met_and_saves_no_portfolio()
         _run(MARKET, stable_count=3, volatile_count=1, exclude_symbols=["BTC"])
 
 
+def test_generate_raises_when_unpriced_coins_leave_a_constrained_bucket_short():
+    prices = {symbol: 1.0 for symbol in MARKET}
+    prices["LTCUSDT"] = 0.0
+    with patch("portfolio_service.load_history", return_value=[]), \
+         patch("portfolio_service.get_unevaluated_records", return_value=[]), \
+         patch("portfolio_service.get_tradeable_symbols", return_value=list(MARKET)), \
+         patch("portfolio_service.get_latest_news", AsyncMock(return_value=[])), \
+         patch("portfolio_service.fetch_all_market_data", AsyncMock(return_value=MARKET)), \
+         patch("portfolio_service.analyze_news_impact", return_value=[]), \
+         patch("portfolio_service.get_current_prices", return_value=prices), \
+         patch("portfolio_service.record_run") as record_run:
+        with pytest.raises(ConstraintError, match="Stable bucket can fill only 1 of 2"):
+            asyncio.run(generate_portfolio(
+                stable_count=2, volatile_count=1, variance_percentile=50.0,
+                exclude_symbols=["ETH"],
+            ))
+    record_run.assert_not_called()  # nothing to evaluate, and no portfolio saved
+
+
 # --- LLM checks ---
 
 def test_llm_answer_must_keep_includes_and_theme_cap():
