@@ -1,25 +1,35 @@
 # Agent Instructions
 
-You are an AI coding agent assigned to build and maintain `daily-coin`: a Python CLI, a FastAPI backend and a React dashboard.
+This is the single source of truth for every coding agent in this repo (Claude Code, Cursor, Codex). Harness-specific files only add tooling notes and never restate these rules. Precedence: the user's request > this file > a harness file.
 
-**Follow this progressive disclosure map for context:**
-1. **Domain & Rules:** Read `docs/context.md` to understand the portfolio generation rules and user flows.
-2. **Technical Blueprint:** Read `docs/architecture.md` to understand the CLI framework and data models.
-3. **Decisions:** Read `docs/decisions.md` to understand past architectural choices.
-4. **Current State:** Read `progress.md` for the last session handoff.
-5. **Next Task:** Run `gh issue list --state open` and pick **one** open GitHub issue. Markdown docs are the source of truth; issues are brief tickets that should link those docs.
+`daily-coin` is a Python CLI, a FastAPI backend and a React dashboard that suggest a daily crypto portfolio. Keep this file a short map: implementation details belong in `docs/`.
 
-**Session Rules:**
-- Work one GitHub issue at a time.
-- Create a branch named `issue-N-short-slug` from `main`. Do not commit ticket work directly to `main`.
-- Open a pull request that includes `Closes #N`. Wait for CI (pytest + ruff) to pass.
-- When finishing a session, update `progress.md` with short handoff notes (current status only; prune old session logs).
-- Do not write implementation details in this file. Keep it as a short map/router.
-- Always check for dead code and ensure documentation (like `progress.md`) is updated after making code changes.
+## Read order
+1. `docs/context.md`: domain rules and user flows.
+2. `docs/architecture.md`: modules, data flow and data models.
+3. `docs/decisions.md`: past architectural decisions.
+4. `progress.md`: the last session handoff.
+5. `gh issue list --state open`: pick **one** issue. Markdown in `docs/` is the source of truth; issues are brief tickets that link it.
 
-**Commands:** See the [README](README.md); it is the only command reference. On Windows use `.\venv\Scripts\python.exe -m pytest` rather than a bare `pytest`.
+## Delivery workflow
+- One GitHub issue per branch, named `issue-N-short-slug`, cut from `main`. Never commit ticket work to `main`.
+- Open a pull request whose body includes `Closes #N`. CI (ruff, pytest with the coverage gate, frontend lint and build) must pass.
+- Do not merge a pull request unless the user explicitly asks to merge it.
+- Prefer the smallest change that meets the issue. Do not add features the issue does not ask for.
+- After code changes, remove dead code and keep the docs in `docs/` and the README in step with the change.
+- At session end, update `progress.md` with short handoff notes (current status only; prune old session logs).
+- Work is tracked in GitHub Issues, not in `tasks.json`.
+- Icebox: #13 (database storage). Do not implement it until `docs/context.md` states a multi-user requirement.
 
-**Shortcuts** (Claude Code skills in `.claude/skills/`):
-- **`/run-cli`**: Run the CLI and show the results (past performance, sentiment, new portfolio).
-- **`/run-fe`**: Start the API and the dashboard dev server, then print the dashboard link.
-- **`/mp`**: Commit, push, and open or update a pull request for the current ticket branch. Do not merge ticket work straight to `main`.
+## Tests and data
+- Commands are in the [README](README.md); it is the only command reference.
+- On Windows call the venv interpreter: `.\venv\Scripts\python.exe -m pytest` (a bare `pytest` causes import errors).
+- The coverage gate is `fail_under` in `pyproject.toml`. Add tests with behaviour changes; do not lower the threshold.
+- Never commit `.env`, `settings.json` or `history.json`. A live run writes to `history.json`; set `OFFLINE_MOCK=true` for a run that must not touch live data.
+
+## Subagents
+Use helper agents only when the harness offers them and the task is large enough to pay for the extra context.
+- **Explorer** (read-only): broad searches across many files when only the conclusion is needed.
+- **Implementer**: a well-scoped change with a clear done condition, in files no other agent is editing.
+- **Reviewer** (read-only): checks a finished diff for correctness and for the rules in this file before the PR.
+For small tasks, work directly. The model each role runs on is set in the harness's own agent files, not here.

@@ -1,6 +1,6 @@
 # Progress Notes
 
-*Session-to-session handoff. Open work lives in GitHub Issues (`gh issue list --state open`). Markdown in `docs/` is the source of truth.*
+*Session-to-session handoff only. Rules and read order: [AGENTS.md](AGENTS.md).*
 
 ## Current Status
 - CLI (`main.py`), shared portfolio service, FastAPI backend (`server.py`), and Vite + React dashboard (`frontend/`) are implemented.
@@ -22,9 +22,11 @@
 - Coverage gate (#77): CI runs `pytest --cov` and fails below `fail_under` (95) in `pyproject.toml`; measured 96% on app modules (tests excluded). Raise the threshold as coverage grows. Frontend has no tests, so no frontend coverage.
 
 ## Open work
-See GitHub Issues. Do not use `tasks.json`. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: #22 hold vs regenerate, #23 daily digest (suggested order). Icebox: #13 database storage — do not implement until a multi-user requirement exists in `docs/context.md`.
+See GitHub Issues. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: #22 hold vs regenerate, #23 daily digest (suggested order). Icebox: #13 (see AGENTS.md).
 
 ## Last session
+Branch `docs/single-agent-source`: AGENTS.md is the single source of agent rules (read order, workflow, tests and data, subagent policy); CLAUDE.md imports it and keeps only skills and browser notes; the `mp` skill and this file link to it. Docs only.
+
 #21 on branch `issue-21-constraints`: `logic.Constraints`/`plan_constraints`/`sample_bucket`, `COIN_THEMES` in `constants.py`, new settings fields, `ConstraintError` (API 422, CLI exit 2), LLM prompt and checks, dashboard inputs and theme tag. Tests in `tests/test_constraints.py`. The dashboard header was checked without an API; a live run with constraints and the LLM path with a real model were not tried.
 
 #20 on branch `issue-20-vs-btc`: past portfolios compared with holding BTC (logic `portfolio_return`/`benchmark_return`, `record_run` stores the evaluation dict, CLI line, dashboard `BtcComparison`). The comparison with a live BTC return was not checked in the dashboard (it would write to the local history); unit tests cover it.
