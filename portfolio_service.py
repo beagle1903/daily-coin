@@ -23,26 +23,43 @@ from history import get_unevaluated_records, load_history, record_run
 from llm_client import LLM_UNAVAILABLE, LLMError, require_api_key
 from llm_selection import build_shortlist, build_user_prompt, choose_with_llm, validate_options
 from logic import (
+    ConstraintError,
+    Constraints,
+    base_symbol,
     compute_bucket_stats,
     evaluate_performance,
     format_pick_explanation,
     load_coin_scores,
     pick_portfolio,
+    theme_cap_allows,
+    theme_of,
 )
 from news import analyze_news_impact, get_latest_news
 
+INCLUDED_NOTE = "It is always included by your settings."
 
-def _fill_bucket(picks, candidates, count, prices, scores):
+
+def _fill_bucket(picks, candidates, count, prices, scores, required=(), max_per_theme=0):
     """
     Keep the picks that have a non-zero price, then add the highest-scoring other
-    candidates with a price until ``count`` is reached. Returned best score first.
+    candidates with a price (within the theme cap) until ``count`` is reached.
+    Returned best score first.
+
+    :raises ConstraintError: when an always-include coin has no current price.
     """
+    unpriced = sorted(base_symbol(coin) for coin in required if prices.get(coin, 0.0) <= 0)
+    if unpriced:
+        raise ConstraintError(f"No current price for always-include coin(s): {', '.join(unpriced)}.")
     filled = [coin for coin in picks if prices.get(coin, 0.0) > 0]
     chosen = set(picks)
     for candidate in sorted(candidates, key=lambda coin: scores[coin], reverse=True):
         if len(filled) >= count:
             break
-        if candidate not in chosen and prices.get(candidate, 0.0) > 0:
+        if (
+            candidate not in chosen
+            and prices.get(candidate, 0.0) > 0
+            and theme_cap_allows(filled, candidate, max_per_theme)
+        ):
             filled.append(candidate)
     return sorted(filled, key=lambda coin: scores[coin], reverse=True)
 
@@ -63,7 +80,8 @@ def _run_lock() -> asyncio.Lock:
 
 
 async def _select_with_llm(
-    *, provider, model, available, quant, prices, scores, breakdowns, market_data, settings
+    *, provider, model, available, quant, prices, scores, breakdowns, market_data, settings,
+    constraints,
 ):
     """
     Let the model replace the quant picks from a per-bucket shortlist.
@@ -75,8 +93,12 @@ async def _select_with_llm(
         bucket: build_shortlist(available[bucket], quant[bucket], prices, scores)
         for bucket in quant
     }
-    prompt = build_user_prompt(shortlists, counts, breakdowns, market_data, prices, settings)
-    reasons, attempts = await asyncio.to_thread(choose_with_llm, model, prompt, shortlists, counts)
+    prompt = build_user_prompt(
+        shortlists, counts, breakdowns, market_data, prices, settings, constraints
+    )
+    reasons, attempts = await asyncio.to_thread(
+        choose_with_llm, model, prompt, shortlists, counts, constraints
+    )
 
     chosen = {
         bucket: sorted((c for c in coins if c in reasons), key=lambda c: scores[c], reverse=True)
@@ -104,6 +126,9 @@ async def generate_portfolio(
     selection_mode: str = "quant",
     llm_provider: str = "openrouter",
     llm_model: str | None = None,
+    exclude_symbols=(),
+    include_symbols=(),
+    max_per_theme: int = 0,
 ):
     """
     Runs the pipeline. Runs in the same process are serialized: a second request
@@ -114,7 +139,13 @@ async def generate_portfolio(
     ``selection_mode="llm"`` lets a language model choose from a shortlist; the
     result then also has ``selection`` metadata and a ``reason`` per pick.
 
+    ``exclude_symbols`` and ``include_symbols`` are base tickers ("BTC") never or
+    always picked; ``max_per_theme`` caps picks of one theme per bucket (0 = off).
+    Both selection modes respect them.
+
     :raises ValueError: for invalid selection options.
+    :raises ConstraintError: when the constraints cannot be met this run. Past
+        evaluations are still saved; no new portfolio is.
     :raises LLMError: when the LLM mode cannot produce a checked answer. Past
         evaluations are still saved; no new portfolio is.
     """
@@ -123,9 +154,10 @@ async def generate_portfolio(
     if selection_mode == "llm":
         require_api_key()  # fail before any slow work
         model = llm_model or DEFAULT_LLM_MODEL
+    constraints = Constraints.from_bases(exclude_symbols, include_symbols, max_per_theme)
     async with _run_lock():
         return await _generate_portfolio(
-            stable_count, volatile_count, variance_percentile, llm_provider, model
+            stable_count, volatile_count, variance_percentile, llm_provider, model, constraints
         )
 
 
@@ -135,6 +167,7 @@ async def _generate_portfolio(
     variance_percentile: float,
     llm_provider: str,
     model: str | None,
+    constraints: Constraints,
 ):
     """
     Full portfolio generation pipeline:
@@ -226,18 +259,24 @@ async def _generate_portfolio(
         return {"error": "No valid market data retrieved from Binance."}
 
     threshold_idx = max(1, int(len(sorted_symbols) * (variance_percentile / 100.0)))
-    available_stable = sorted_symbols[:threshold_idx]
-    available_volatile = sorted_symbols[threshold_idx:]
+    # Excluded coins are dropped after the split, so excluding does not move the threshold
+    available_stable = [s for s in sorted_symbols[:threshold_idx] if s not in constraints.exclude]
+    available_volatile = [s for s in sorted_symbols[threshold_idx:] if s not in constraints.exclude]
 
     universe = available_stable + available_volatile
 
     scores, breakdowns = load_coin_scores(universe, history, impacts, market_data)
 
-    # 5. Pick portfolio
-    stable_picks, volatile_picks = pick_portfolio(
-        available_stable, available_volatile, scores,
-        stable_count=stable_count, volatile_count=volatile_count
-    )
+    # 5. Pick portfolio (raises ConstraintError if the constraints cannot be met)
+    try:
+        stable_picks, volatile_picks = pick_portfolio(
+            available_stable, available_volatile, scores,
+            stable_count=stable_count, volatile_count=volatile_count,
+            constraints=constraints,
+        )
+    except ConstraintError:
+        await save()
+        raise
 
     # 6. Keep picks that have a non-zero price; top each bucket up from the
     #    remaining candidates by score
@@ -251,8 +290,19 @@ async def _generate_portfolio(
     if remaining:
         prices.update(await asyncio.to_thread(get_current_prices, remaining))
 
-    final_stable = _fill_bucket(stable_picks, available_stable, stable_count, prices, scores)
-    final_volatile = _fill_bucket(volatile_picks, available_volatile, volatile_count, prices, scores)
+    cap = constraints.max_per_theme
+    try:
+        final_stable = _fill_bucket(
+            stable_picks, available_stable, stable_count, prices, scores,
+            [c for c in stable_picks if c in constraints.include], cap,
+        )
+        final_volatile = _fill_bucket(
+            volatile_picks, available_volatile, volatile_count, prices, scores,
+            [c for c in volatile_picks if c in constraints.include], cap,
+        )
+    except ConstraintError:
+        await save()
+        raise
     final_portfolio = final_stable + final_volatile
 
     if not final_portfolio:
@@ -282,6 +332,7 @@ async def _generate_portfolio(
                     "volatile_count": volatile_count,
                     "variance_percentile": variance_percentile,
                 },
+                constraints=constraints,
             )
         except LLMError:
             await save()
@@ -303,10 +354,12 @@ async def _generate_portfolio(
         bucket_type = "Stable" if coin in stable_set else "Volatile"
         breakdown = breakdowns[coin]
         stats = bucket_stats[bucket_type][coin]
-        note = (
-            {} if selection is None
-            else {"selection_note": f"It was chosen by the model {model} from a shortlist."}
-        )
+        if selection is not None:
+            note = {"selection_note": f"It was chosen by the model {model} from a shortlist."}
+        elif coin in constraints.include:
+            note = {"selection_note": INCLUDED_NOTE}
+        else:
+            note = {}
         explanation = {
             "summary": format_pick_explanation(
                 breakdown, stats, bucket_type, variance_percentile, display_name, **note
@@ -318,6 +371,7 @@ async def _generate_portfolio(
             "coin": coin,
             "display_name": display_name,
             "type": bucket_type,
+            "theme": theme_of(coin),
             "price": prices[coin],
             "score": scores[coin],
             "rsi": breakdown["rsi"],

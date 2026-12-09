@@ -1,12 +1,16 @@
 import random
+from collections import Counter
+from dataclasses import dataclass
 
 from constants import (
     BENCHMARK_SYMBOL,
+    COIN_THEMES,
     DEFAULT_STABLE_COUNT,
     DEFAULT_VOLATILE_COUNT,
     INITIAL_SCORE,
     MACD_ADJUSTMENT,
     MAX_PER_RECORD_ADJUSTMENT,
+    QUOTE_ASSET,
     RSI_ADJUSTMENT,
     RSI_NEUTRAL,
     RSI_OVERBOUGHT,
@@ -210,31 +214,162 @@ def format_pick_explanation(
 
     return " ".join(parts)
 
-def pick_portfolio(available_stable, available_volatile, scores, stable_count=DEFAULT_STABLE_COUNT, volatile_count=DEFAULT_VOLATILE_COUNT):
+class ConstraintError(ValueError):
+    """The user's portfolio constraints cannot be met in this run."""
+
+
+def base_symbol(symbol):
+    """'BTCUSDT' -> 'BTC'. Symbols without the quote asset are returned as they are."""
+    if symbol.endswith(QUOTE_ASSET) and len(symbol) > len(QUOTE_ASSET):
+        return symbol[:-len(QUOTE_ASSET)]
+    return symbol
+
+
+def theme_of(symbol):
+    """Theme from the explicit COIN_THEMES map, or None for a coin that is not listed."""
+    return COIN_THEMES.get(base_symbol(symbol))
+
+
+@dataclass(frozen=True)
+class Constraints:
+    """
+    User constraints on a run. ``exclude`` and ``include`` hold pair symbols
+    ("BTCUSDT"); ``max_per_theme`` caps picks of one theme per bucket (0 = no cap).
+    """
+
+    exclude: frozenset = frozenset()
+    include: frozenset = frozenset()
+    max_per_theme: int = 0
+
+    @classmethod
+    def from_bases(cls, exclude=(), include=(), max_per_theme=0):
+        return cls(
+            exclude=frozenset(f"{base}{QUOTE_ASSET}" for base in exclude),
+            include=frozenset(f"{base}{QUOTE_ASSET}" for base in include),
+            max_per_theme=max_per_theme or 0,
+        )
+
+    @property
+    def active(self):
+        return bool(self.exclude or self.include or self.max_per_theme)
+
+
+NO_CONSTRAINTS = Constraints()
+
+
+def theme_cap_allows(chosen, candidate, max_per_theme):
+    """True if adding ``candidate`` keeps every theme in ``chosen`` within the cap."""
+    theme = theme_of(candidate)
+    if not max_per_theme or theme is None:
+        return True
+    return sum(1 for coin in chosen if theme_of(coin) == theme) < max_per_theme
+
+
+def plan_constraints(buckets, counts, constraints):
+    """
+    Check that each bucket can be filled under the constraints.
+
+    :param buckets: bucket name -> available symbols (excluded coins already removed)
+    :param counts: bucket name -> number of picks wanted
+    :return: bucket name -> always-include coins that fall in that bucket
+    :raises ConstraintError: with a message that says which constraint cannot be met
+    """
+    located = {coin for coins in buckets.values() for coin in coins}
+    missing = sorted(base_symbol(coin) for coin in constraints.include - located)
+    if missing:
+        raise ConstraintError(
+            f"Always-include coin(s) not in this run's tradeable universe: {', '.join(missing)}."
+        )
+
+    cap = constraints.max_per_theme
+    required = {}
+    for bucket, available in buckets.items():
+        count = counts[bucket]
+        required[bucket] = [coin for coin in available if coin in constraints.include]
+        if len(required[bucket]) > count:
+            raise ConstraintError(
+                f"{len(required[bucket])} always-include coins fall in the {bucket} bucket, "
+                f"which has room for {count}."
+            )
+        if cap:
+            crowded = Counter(theme_of(coin) for coin in required[bucket] if theme_of(coin))
+            for theme, n in sorted(crowded.items()):
+                if n > cap:
+                    raise ConstraintError(
+                        f"Always-include coins put {n} {theme} coins in the {bucket} bucket, "
+                        f"above the theme cap of {cap}."
+                    )
+        themes = Counter(theme_of(coin) for coin in available)
+        untagged = themes.pop(None, 0)
+        capacity = untagged + sum(min(n, cap) if cap else n for n in themes.values())
+        if capacity < count:
+            raise ConstraintError(
+                f"The {bucket} bucket can fill only {capacity} of {count} picks "
+                "after the exclude list and theme cap. Exclude fewer coins, raise the "
+                "theme cap or lower the count."
+            )
+    return required
+
+
+def sample_bucket(population, k, scores, required=(), max_per_theme=0):
+    """
+    Score-weighted sample of ``k`` unique coins. ``required`` coins come first;
+    a coin whose theme already has ``max_per_theme`` picks is skipped.
+    """
+    selected = list(required)[:k]
+    pool = [coin for coin in population if coin not in selected]
+    while len(selected) < k:
+        pool = [coin for coin in pool if theme_cap_allows(selected, coin, max_per_theme)]
+        if not pool:
+            break
+        weights = [scores.get(coin, INITIAL_SCORE) for coin in pool]
+        choice = random.choices(pool, weights=weights, k=1)[0]
+        selected.append(choice)
+        pool.remove(choice)
+    return selected
+
+
+def pick_portfolio(
+    available_stable, available_volatile, scores,
+    stable_count=DEFAULT_STABLE_COUNT, volatile_count=DEFAULT_VOLATILE_COUNT,
+    constraints=NO_CONSTRAINTS,
+):
     """
     Pure function that selects stable and volatile picks based on scores.
-    
+
+    Without constraints a bucket that is smaller than its count gives fewer picks.
+    With constraints (see ``Constraints``) excluded coins are skipped, always-include
+    coins are picked first, the theme cap holds per bucket, and a bucket that cannot
+    be filled raises ``ConstraintError``.
+
     :param available_stable: List of stable symbols sorted by variance (lowest first)
     :param available_volatile: List of volatile symbols sorted by variance
     :param scores: Dict of symbol -> score
     :param stable_count: Number of stable coins to select
     :param volatile_count: Number of volatile coins to select
+    :param constraints: Optional ``Constraints``
     :return: (selected_stable_picks, selected_volatile_picks)
     """
-    def unique_weighted_sample(population, k):
-        selected = set()
-        pop_copy = list(population)
-        while len(selected) < k and pop_copy:
-            weights = [scores.get(c, INITIAL_SCORE) for c in pop_copy]
-            choice = random.choices(pop_copy, weights=weights, k=1)[0]
-            selected.add(choice)
-            pop_copy.remove(choice)
-        return list(selected)
+    if not constraints.active:
+        return (
+            sample_bucket(available_stable, min(stable_count, len(available_stable)), scores),
+            sample_bucket(available_volatile, min(volatile_count, len(available_volatile)), scores),
+        )
 
-    stable_picks = unique_weighted_sample(available_stable, min(stable_count, len(available_stable)))
-    volatile_picks = unique_weighted_sample(available_volatile, min(volatile_count, len(available_volatile)))
-    
-    return stable_picks, volatile_picks
+    buckets = {
+        "Stable": [c for c in available_stable if c not in constraints.exclude],
+        "Volatile": [c for c in available_volatile if c not in constraints.exclude],
+    }
+    counts = {"Stable": stable_count, "Volatile": volatile_count}
+    required = plan_constraints(buckets, counts, constraints)
+    picks = {
+        bucket: sample_bucket(
+            buckets[bucket], counts[bucket], scores, required[bucket], constraints.max_per_theme
+        )
+        for bucket in buckets
+    }
+    return picks["Stable"], picks["Volatile"]
+
 
 def portfolio_return(performance):
     """Equal-weight return of one evaluated portfolio, or None when it has no coins."""

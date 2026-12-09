@@ -14,6 +14,11 @@ const DEFAULT_VOLATILE_COUNT = 6
 // Keep in step with DEFAULT_LLM_MODEL in constants.py.
 const DEFAULT_LLM_MODEL = 'nvidia/nemotron-3.5-super-vl:free'
 
+// Comma-separated tickers from a text field; the API normalizes and checks them.
+function symbolList(text) {
+  return text.split(',').map((symbol) => symbol.trim()).filter(Boolean)
+}
+
 function coinNames(coins) {
   return coins.map((coin) => coin.replace('USDT', '')).join(', ') || 'none'
 }
@@ -49,6 +54,13 @@ function clampCount(value) {
   const parsed = parseInt(value, 10)
   if (Number.isNaN(parsed)) return 1
   return Math.min(COUNT_MAX, Math.max(1, parsed))
+}
+
+// Theme cap: 0 turns it off
+function clampThemeCap(value) {
+  const parsed = parseInt(value, 10)
+  if (Number.isNaN(parsed)) return 0
+  return Math.min(COUNT_MAX, Math.max(0, parsed))
 }
 
 // Two decimals for magnitudes of 1 or more; below that, 4 significant digits so
@@ -206,6 +218,10 @@ function App() {
   const [history, setHistory] = useState([])
   const [stableCount, setStableCount] = useState(DEFAULT_STABLE_COUNT)
   const [volatileCount, setVolatileCount] = useState(DEFAULT_VOLATILE_COUNT)
+  // Constraints (saved with the counts): comma-separated tickers, theme cap (0 = off)
+  const [excludeText, setExcludeText] = useState('')
+  const [includeText, setIncludeText] = useState('')
+  const [maxPerTheme, setMaxPerTheme] = useState(0)
   const [selectionMode, setSelectionMode] = useState('quant')
   const [llmModel, setLlmModel] = useState(DEFAULT_LLM_MODEL)
   // LLM metadata of the cards on screen (null for quant runs)
@@ -226,9 +242,16 @@ function App() {
     setError(null)
     setWarnings([])
     try {
-      // 1. Save the counts. This is a partial update: settings the dashboard does
-      // not show (variance_percentile) keep their stored value.
-      await saveSettings({ stable_count: stableCount, volatile_count: volatileCount })
+      // 1. Save the counts and constraints. This is a partial update: settings the
+      // dashboard does not show (variance_percentile) keep their stored value.
+      const saved = await saveSettings({
+        stable_count: stableCount,
+        volatile_count: volatileCount,
+        exclude_symbols: symbolList(excludeText),
+        include_symbols: symbolList(includeText),
+        max_per_theme: maxPerTheme,
+      })
+      showConstraints(saved)
 
       // 2. Fetch the recommendations
       const data = await requestPortfolio(stableCount, volatileCount, {
@@ -254,6 +277,13 @@ function App() {
     }
   }
 
+  // Show the stored (normalized) constraints in the inputs
+  const showConstraints = (settings) => {
+    setExcludeText((settings.exclude_symbols || []).join(', '))
+    setIncludeText((settings.include_symbols || []).join(', '))
+    setMaxPerTheme(settings.max_per_theme || 0)
+  }
+
   // On load, read settings and history only. The latest saved portfolio is shown
   // from history; nothing is generated until the button is pressed.
   useEffect(() => {
@@ -276,6 +306,7 @@ function App() {
       if (settings) {
         setStableCount(settings.stable_count)
         setVolatileCount(settings.volatile_count)
+        showConstraints(settings)
       }
       const sorted = newestFirst(records)
       setHistory(sorted)
@@ -352,6 +383,41 @@ function App() {
               </>
             )}
           </div>
+          <div className="settings-group">
+            <label htmlFor="exclude-input">Never pick:</label>
+            <input
+              id="exclude-input"
+              type="text"
+              value={excludeText}
+              placeholder="e.g. DOGE, PEPE"
+              onChange={(e) => setExcludeText(e.target.value)}
+              disabled={initializing}
+              className="settings-input symbols-input"
+            />
+            <label htmlFor="include-input">Always pick:</label>
+            <input
+              id="include-input"
+              type="text"
+              value={includeText}
+              placeholder="e.g. BTC"
+              onChange={(e) => setIncludeText(e.target.value)}
+              disabled={initializing}
+              className="settings-input symbols-input"
+            />
+            <label htmlFor="theme-cap-input" title="Most picks of one theme (e.g. Meme) per bucket; 0 = no cap">
+              Max per theme:
+            </label>
+            <input
+              id="theme-cap-input"
+              type="number"
+              min="0"
+              max={COUNT_MAX}
+              value={maxPerTheme}
+              onChange={(e) => setMaxPerTheme(clampThemeCap(e.target.value))}
+              disabled={initializing}
+              className="settings-input"
+            />
+          </div>
           <button 
             onClick={generatePortfolio} 
             disabled={loading || initializing}
@@ -421,8 +487,11 @@ function App() {
                     <div key={coin.coin} className="coin-card">
                       <div className="coin-card-header">
                         <span className="coin-symbol">{coin.display_name}</span>
-                        <span className={`coin-badge ${coin.type.toLowerCase()}`}>
-                          {coin.type}
+                        <span className="coin-badges">
+                          {coin.theme && <span className="coin-theme">{coin.theme}</span>}
+                          <span className={`coin-badge ${coin.type.toLowerCase()}`}>
+                            {coin.type}
+                          </span>
                         </span>
                       </div>
                       <div className="coin-price">

@@ -6,6 +6,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security, s
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
+from pydantic import ValidationError
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIASGIMiddleware
@@ -20,6 +21,7 @@ from constants import (
 )
 from history import load_history
 from llm_client import LLM_KEY_MISSING, LLMError
+from logic import ConstraintError
 from portfolio_service import generate_portfolio as run_portfolio_generation
 from schemas import GenerateResponse, HistoryRecord
 from settings import SettingsModel, SettingsUpdate, load_settings
@@ -50,6 +52,14 @@ async def llm_error_handler(request: Request, error: LLMError) -> JSONResponse:
     return JSONResponse(status_code=code, content={"detail": error.message, "code": error.code})
 
 
+@app.exception_handler(ConstraintError)
+async def constraint_error_handler(request: Request, error: ConstraintError) -> JSONResponse:
+    """The saved constraints cannot be met this run (for example too many exclusions)."""
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"detail": str(error)}
+    )
+
+
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
@@ -74,7 +84,16 @@ async def update_settings(update: SettingsUpdate):
     Updates and persists settings. Only the fields that are sent change; the rest
     keep their stored value. Returns the full settings after the update.
     """
-    return await asyncio.to_thread(apply_settings_update, update)
+    try:
+        return await asyncio.to_thread(apply_settings_update, update)
+    except ValidationError as e:
+        # The update is valid alone but not with the stored values (a coin both
+        # excluded and always included)
+        detail = "; ".join(
+            f"{'.'.join(map(str, err['loc']))}: {err['msg'].removeprefix('Value error, ')}"
+            for err in e.errors()
+        )
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from None
 
 @app.get("/api/history", response_model=list[HistoryRecord], dependencies=[Depends(require_api_key)])
 async def get_portfolio_history():
@@ -87,6 +106,7 @@ async def get_portfolio_history():
     "/api/portfolio/generate",
     response_model=GenerateResponse,
     responses={
+        422: {"description": "Invalid query, or the saved constraints cannot be met this run"},
         502: {"description": "Binance or the LLM failed; `detail` says what (LLM adds `code`)"},
         503: {"description": "LLM selection was asked for but no provider key is configured"},
     },
@@ -130,6 +150,9 @@ async def generate_portfolio(
         selection_mode=selection_mode,
         llm_provider=llm_provider,
         llm_model=llm_model,
+        exclude_symbols=persistent_settings.exclude_symbols,
+        include_symbols=persistent_settings.include_symbols,
+        max_per_theme=persistent_settings.max_per_theme,
     )
 
     if "error" in result:

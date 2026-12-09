@@ -18,12 +18,15 @@
 
 - LLM selection mode (#73): opt-in `selection_mode="llm"` via OpenRouter, picks only. Not yet tried with a real model call.
 - Strategy vs BTC (#20): evaluated records carry `portfolio_return` and `btc_return`; each run saves the BTC entry price even if BTC is not in the universe. Older records show BTC as unavailable.
+- Constraints (#21): exclude list, always-include list and per-bucket theme cap in settings, CLI options and the dashboard; both selection modes respect them (ADR 009). Not yet tried on a live Binance run.
 - Coverage gate (#77): CI runs `pytest --cov` and fails below `fail_under` (95) in `pyproject.toml`; measured 96% on app modules (tests excluded). Raise the threshold as coverage grows. Frontend has no tests, so no frontend coverage.
 
 ## Open work
-See GitHub Issues. Do not use `tasks.json`. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: #21 constraints, #22 hold vs regenerate, #23 daily digest (suggested order). Icebox: #13 database storage — do not implement until a multi-user requirement exists in `docs/context.md`.
+See GitHub Issues. Do not use `tasks.json`. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: #22 hold vs regenerate, #23 daily digest (suggested order). Icebox: #13 database storage — do not implement until a multi-user requirement exists in `docs/context.md`.
 
 ## Last session
+#21 on branch `issue-21-constraints`: `logic.Constraints`/`plan_constraints`/`sample_bucket`, `COIN_THEMES` in `constants.py`, new settings fields, `ConstraintError` (API 422, CLI exit 2), LLM prompt and checks, dashboard inputs and theme tag. Tests in `tests/test_constraints.py`. The dashboard header was checked without an API; a live run with constraints and the LLM path with a real model were not tried.
+
 #20 on branch `issue-20-vs-btc`: past portfolios compared with holding BTC (logic `portfolio_return`/`benchmark_return`, `record_run` stores the evaluation dict, CLI line, dashboard `BtcComparison`). The comparison with a live BTC return was not checked in the dashboard (it would write to the local history); unit tests cover it.
 
 #75 on branch `issue-75-run-cli-llm-arg`: `/run-cli` skill takes an optional `llm` argument (`--selection-mode llm`, needs `OPENROUTER_API_KEY`); no argument stays quant. Skill file only.

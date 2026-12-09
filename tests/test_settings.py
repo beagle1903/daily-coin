@@ -41,6 +41,9 @@ def test_first_update_creates_the_file(settings_file):
         "stable_count": 4,
         "volatile_count": DEFAULT_VOLATILE_COUNT,
         "variance_percentile": DEFAULT_VARIANCE_PERCENTILE,
+        "exclude_symbols": [],
+        "include_symbols": [],
+        "max_per_theme": 0,
     }
 
 

@@ -23,9 +23,9 @@ from formatting import format_price
 from history import load_history
 from llm_client import LLMError
 from llm_selection import validate_options
-from logic import portfolio_return
+from logic import ConstraintError, portfolio_return
 from portfolio_service import generate_portfolio
-from settings import load_settings
+from settings import load_settings, normalize_symbols
 
 logging.basicConfig(level=logging.WARNING)
 
@@ -94,10 +94,28 @@ def print_selection(selection: dict) -> None:
         console.print(f"[magenta]{escape(coin.replace('USDT', ''))}[/magenta]  {escape(reason)}")
 
 
+def print_constraints(exclude_symbols, include_symbols, max_per_theme) -> None:
+    """One line with the active constraints; nothing when there are none."""
+    parts = []
+    if exclude_symbols:
+        parts.append(f"never {', '.join(exclude_symbols)}")
+    if include_symbols:
+        parts.append(f"always {', '.join(include_symbols)}")
+    if max_per_theme:
+        parts.append(f"at most {max_per_theme} per theme in each bucket")
+    if parts:
+        console.print(f"Constraints: {escape('; '.join(parts))}")
+
+
 async def async_run_portfolio(
     stable_count: int, volatile_count: int, variance_percentile: float, **selection_options
 ):
     console.print("Checking for previous portfolios to evaluate...")
+    print_constraints(
+        selection_options.get("exclude_symbols"),
+        selection_options.get("include_symbols"),
+        selection_options.get("max_per_theme"),
+    )
 
     result = await generate_portfolio(
         stable_count=stable_count,
@@ -177,6 +195,7 @@ async def async_run_portfolio(
     p_table = Table(title="Recommended Portfolio")
     p_table.add_column("Coin", style="magenta")
     p_table.add_column("Type", style="cyan")
+    p_table.add_column("Theme")
     p_table.add_column("Entry Price", justify="right")
     p_table.add_column("Heuristic Score", justify="right")
 
@@ -184,6 +203,7 @@ async def async_run_portfolio(
         p_table.add_row(
             item["display_name"],
             item["type"],
+            item.get("theme") or "-",
             format_price(item["price"]),
             f"{item['score']:.2f}",
         )
@@ -229,6 +249,21 @@ def run_portfolio(
     llm_model: Annotated[
         Optional[str], typer.Option(help="Model id that overrides the default (llm mode)")
     ] = None,
+    exclude: Annotated[
+        Optional[list[str]],
+        typer.Option(help="Coin never to pick, e.g. DOGE; repeat or comma-separate (default: saved settings)"),
+    ] = None,
+    include: Annotated[
+        Optional[list[str]],
+        typer.Option(help="Coin always to pick, e.g. BTC; repeat or comma-separate (default: saved settings)"),
+    ] = None,
+    max_per_theme: Annotated[
+        Optional[int],
+        typer.Option(
+            min=0, max=PORTFOLIO_COUNT_MAX,
+            help="Most picks of one theme (e.g. Meme) per bucket; 0 = no cap (default: saved settings)",
+        ),
+    ] = None,
 ):
     """
     Evaluates the previous portfolio (if any) and generates a new portfolio of coins.
@@ -247,6 +282,18 @@ def run_portfolio(
         raise typer.BadParameter(str(e)) from None
 
     settings = load_settings()
+    try:
+        exclude_symbols = normalize_symbols(exclude) if exclude is not None else settings.exclude_symbols
+        include_symbols = normalize_symbols(include) if include is not None else settings.include_symbols
+    except ValueError as e:
+        raise typer.BadParameter(str(e), param_hint="--exclude/--include") from None
+    overlap = [symbol for symbol in include_symbols if symbol in exclude_symbols]
+    if overlap:
+        raise typer.BadParameter(
+            f"cannot both exclude and always include: {', '.join(overlap)}",
+            param_hint="--exclude/--include",
+        )
+
     console.print("[bold blue]Starting Crypto Portfolio Generator...[/bold blue]")
     try:
         asyncio.run(async_run_portfolio(
@@ -260,9 +307,15 @@ def run_portfolio(
             selection_mode=selection_mode.value,
             llm_provider=llm_provider.value,
             llm_model=llm_model,
+            exclude_symbols=exclude_symbols,
+            include_symbols=include_symbols,
+            max_per_theme=max_per_theme if max_per_theme is not None else settings.max_per_theme,
         ))
     except LLMError as e:
         console.print(f"[bold red]{e.code}:[/bold red] {escape(e.message)}")
+        raise typer.Exit(code=2) from None
+    except ConstraintError as e:
+        console.print(f"[bold red]Constraints cannot be met:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=2) from None
 
 @app.command(name="history")

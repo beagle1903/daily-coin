@@ -12,6 +12,7 @@ To provide a fast way to generate a cryptocurrency portfolio (3 stable and 6 vol
 - **Selection mode:** `quant` (default) samples coins by score. The opt-in `llm` mode lets a language model choose from a per-bucket shortlist (top 3 x count by score plus the quant picks), with the same counts per bucket. It picks coins only (no weights), gives a reason per pick, and fails rather than falling back. It does not run on mock data. Its picks feed the learning loop like any other.
 - **Generate on request:** The dashboard never generates on page load. It shows the latest saved portfolio (or an empty state) and only runs the generator when the button is pressed.
 - **Unified Workflow:** A single `run` command assesses the previous portfolio, updates heuristic scores, and prints new picks.
+- **Constraints (#21):** Settings hold an exclude list, an always-include list and an optional theme cap (most picks of one theme per bucket, off by default). Themes come from a small explicit map (`COIN_THEMES`, from `crypto_coin_mental_models_and_grouping_report.md`); unlisted coins have no theme and are never capped. Excluded coins are dropped after the variance split, so the split does not move. Always-include coins go to whichever bucket their variance puts them in and count toward its size. With any constraint set, a bucket that cannot be filled is an error with a clear message (no portfolio is saved); without constraints, a small bucket still gives fewer picks. LLM mode must honour the same constraints (checked in code).
 - **Pick explanations:** Each generated coin includes a structured breakdown (history, news, RSI/MACD, bucket rank vs average) and a templated paragraph in both the CLI and the dashboard. Copy is derived from the same scoring pass used to pick.
 
 ## Proposed features (backlog)
@@ -20,6 +21,6 @@ Tracked as GitHub issues. Suggested order: explainability, then strategy vs BTC,
 
 1. **Explain each pick:** Shipped in #19 (CLI `run` + dashboard cards). Remaining backlog starts at strategy vs BTC.
 2. **Strategy vs BTC:** Shipped in #20. Each evaluated portfolio's equal-weight return is shown next to holding BTC over the same interval (CLI `run`/`history`, dashboard). Records saved before #20, or with a missing BTC price, show BTC as unavailable.
-3. **Constraints / diversification:** User constraints (never pick X, always include BTC) and/or theme caps so variance split does not yield a clustered basket. See `docs/crypto_coin_mental_models_and_grouping_report.md`.
+3. **Constraints / diversification:** Shipped in #21: exclude list, always-include list and a per-bucket theme cap (see Core Features).
 4. **Hold vs regenerate:** Optional mode that keeps winners and only replaces losers instead of a fresh 9 coins every `run`.
 5. **Scheduled daily digest:** Unattended daily run that writes history and prints or sends a one-pager.
