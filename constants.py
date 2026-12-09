@@ -110,3 +110,37 @@ LLM_HTTP_RETRY_DELAY_SECONDS = 2.0
 LLM_REASON_MAX_CHARS = 300
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_APP_TITLE = "Daily Coin"
+
+# Portfolio constraints (#21). Users can exclude coins, always include coins, and cap
+# how many picks one theme may have per bucket. Symbols are base tickers ("BTC").
+CONSTRAINT_SYMBOLS_MAX = 50  # longest exclude or always-include list
+CONSTRAINT_SYMBOL_PATTERN = r"^[A-Z0-9]{1,20}$"
+QUOTE_ASSET = "USDT"
+# Theme cap per bucket; 0 means no cap
+DEFAULT_MAX_PER_THEME = 0
+# A small explicit theme map, from docs/crypto_coin_mental_models_and_grouping_report.md
+# plus a few well-known meme coins. Coins that are not listed have no theme and are
+# never capped.
+COIN_THEMES = {
+    "BTC": "Macro / reserve",
+    "ETH": "Macro / reserve",
+    "BNB": "Exchange / trading",
+    "HYPE": "Exchange / trading",
+    "UNI": "Exchange / trading",
+    "SOL": "Layer-1",
+    "AVAX": "Layer-1",
+    "SUI": "Layer-1",
+    "ADA": "Layer-1",
+    "DOT": "Layer-1",
+    "LINK": "Infrastructure",
+    "TRX": "Infrastructure",
+    "XRP": "Payments",
+    "LTC": "Payments",
+    "DOGE": "Meme",
+    "SHIB": "Meme",
+    "PEPE": "Meme",
+    "FLOKI": "Meme",
+    "BONK": "Meme",
+    "WIF": "Meme",
+    "TON": "Consumer",
+}

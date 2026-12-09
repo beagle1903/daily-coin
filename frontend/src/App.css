@@ -43,6 +43,8 @@
 .controls-section {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 15px;
 }
 
@@ -82,6 +84,11 @@
 .model-input {
   width: 260px;
   max-width: 100%;
+  text-align: left;
+}
+
+.symbols-input {
+  width: 130px;
   text-align: left;
 }
 
@@ -218,6 +225,21 @@
   padding: 4px 8px;
   border-radius: 20px;
   text-transform: uppercase;
+}
+
+.coin-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.coin-theme {
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  border: 1px solid var(--panel-border);
+  border-radius: 20px;
+  padding: 3px 8px;
+  white-space: nowrap;
 }
 
 .coin-badge.stable {

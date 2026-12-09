@@ -8,18 +8,51 @@ that is missing or out of range) the defaults from constants.py apply.
 import json
 import logging
 import os
+import re
 
 from filelock import FileLock
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_validator
 
 from constants import (
+    CONSTRAINT_SYMBOL_PATTERN,
+    CONSTRAINT_SYMBOLS_MAX,
+    DEFAULT_MAX_PER_THEME,
     DEFAULT_STABLE_COUNT,
     DEFAULT_VARIANCE_PERCENTILE,
     DEFAULT_VOLATILE_COUNT,
     PORTFOLIO_COUNT_MAX,
+    QUOTE_ASSET,
 )
 
 SETTINGS_FILE = "settings.json"
+
+
+def normalize_symbols(symbols) -> list[str]:
+    """
+    Base tickers in upper case, without a trailing quote asset ("btcusdt" -> "BTC"),
+    duplicates dropped, order kept. Items may also be comma-separated.
+
+    :raises ValueError: for a malformed ticker or a list longer than CONSTRAINT_SYMBOLS_MAX.
+    """
+    if isinstance(symbols, str):
+        symbols = [symbols]
+    if not isinstance(symbols, (list, tuple)):
+        raise ValueError("must be a list of coin tickers")
+    result: list[str] = []
+    for item in symbols:
+        for part in str(item).split(","):
+            symbol = part.strip().upper()
+            if not symbol:
+                continue
+            if symbol.endswith(QUOTE_ASSET) and len(symbol) > len(QUOTE_ASSET):
+                symbol = symbol[:-len(QUOTE_ASSET)]
+            if not re.fullmatch(CONSTRAINT_SYMBOL_PATTERN, symbol):
+                raise ValueError(f"{symbol[:30]!r} is not a coin ticker (letters and digits only)")
+            if symbol not in result:
+                result.append(symbol)
+    if len(result) > CONSTRAINT_SYMBOLS_MAX:
+        raise ValueError(f"at most {CONSTRAINT_SYMBOLS_MAX} coins")
+    return result
 
 
 class SettingsModel(BaseModel):
@@ -27,6 +60,24 @@ class SettingsModel(BaseModel):
     volatile_count: int = Field(default=DEFAULT_VOLATILE_COUNT, gt=0, le=PORTFOLIO_COUNT_MAX)
     # Share of the universe (lowest variance first) that forms the stable bucket
     variance_percentile: float = Field(default=DEFAULT_VARIANCE_PERCENTILE, gt=0, lt=100)
+    # Constraints (#21): base tickers never picked / always picked, and the most
+    # picks one theme may have per bucket (0 = no cap)
+    exclude_symbols: list[str] = Field(default_factory=list)
+    include_symbols: list[str] = Field(default_factory=list)
+    max_per_theme: int = Field(default=DEFAULT_MAX_PER_THEME, ge=0, le=PORTFOLIO_COUNT_MAX)
+
+    @field_validator("exclude_symbols", "include_symbols", mode="before")
+    @classmethod
+    def _normalize(cls, value):
+        return None if value is None else normalize_symbols(value)
+
+    @field_validator("include_symbols")
+    @classmethod
+    def _not_excluded(cls, value: list[str], info: ValidationInfo) -> list[str]:
+        overlap = [symbol for symbol in value if symbol in info.data.get("exclude_symbols", [])]
+        if overlap:
+            raise ValueError(f"cannot both exclude and always include: {', '.join(overlap)}")
+        return value
 
 
 class SettingsUpdate(BaseModel):
@@ -34,6 +85,15 @@ class SettingsUpdate(BaseModel):
     stable_count: int | None = Field(default=None, gt=0, le=PORTFOLIO_COUNT_MAX)
     volatile_count: int | None = Field(default=None, gt=0, le=PORTFOLIO_COUNT_MAX)
     variance_percentile: float | None = Field(default=None, gt=0, lt=100)
+    # An empty list clears a list; 0 turns the theme cap off
+    exclude_symbols: list[str] | None = None
+    include_symbols: list[str] | None = None
+    max_per_theme: int | None = Field(default=None, ge=0, le=PORTFOLIO_COUNT_MAX)
+
+    @field_validator("exclude_symbols", "include_symbols", mode="before")
+    @classmethod
+    def _normalize(cls, value):
+        return None if value is None else normalize_symbols(value)
 
 
 def _lock() -> FileLock:

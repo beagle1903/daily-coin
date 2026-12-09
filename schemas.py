@@ -47,6 +47,7 @@ class Pick(BaseModel):
     coin: str
     display_name: str
     type: str
+    theme: str | None = None
     price: float
     score: float
     rsi: float

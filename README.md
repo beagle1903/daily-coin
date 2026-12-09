@@ -64,11 +64,17 @@ python main.py run
 # Override the saved settings for one run (not saved)
 python main.py run --stable 2 --volatile 4 --variance-percentile 40
 
+# Constraints for one run: never DOGE or PEPE, always BTC, at most 2 coins of one theme per bucket
+python main.py run --exclude DOGE,PEPE --include BTC --max-per-theme 2
+
 # Show past portfolio performance
 python main.py history
 ```
 
 Without options, `run` uses the settings saved in `settings.json` (the same ones the dashboard edits). The file is created the first time settings are saved from the dashboard; until then the defaults apply (3 stable, 6 volatile, lowest 33.3% of coins by variance count as stable).
+
+### Constraints
+Settings can also hold an exclude list (never pick), an always-include list and a theme cap (the most picks of one theme, such as Meme or Layer-1, in each bucket; 0 = off). The dashboard edits them next to the counts; `--exclude`, `--include` and `--max-per-theme` override them for one run (`--exclude ""` clears the saved list for that run). Themes come from a small map in `constants.py` (`COIN_THEMES`); coins that are not in it are never capped. If the constraints cannot be met (an always-include coin is not tradeable, or too few coins are left to fill a bucket), the run stops with a message and no new portfolio is saved. Both selection modes respect the constraints.
 
 ## LLM selection mode (opt-in)
 By default the app picks coins itself (`quant` mode). In `llm` mode a language model picks them instead, from a shortlist the scorer built: the top 3 x count priced coins of each bucket plus that run's quant picks. The model picks coins only, no weights, and every answer is checked in code (shortlisted ids, no repeats, exact count per bucket). One retry, then the run fails; it never falls back to the quant picks.

@@ -17,9 +17,11 @@ function errorMessageForStatus(status, fallback) {
 }
 
 // A 502 or 503 carries the failure in `detail` (for example Binance being
-// unavailable, or no LLM key); show it instead of the generic message.
+// unavailable, or no LLM key), and so does a 422 for constraints that cannot be
+// met or a rejected setting; show it instead of the generic message. A 422 from
+// request validation has a list as `detail` and keeps the generic message.
 async function errorMessageForResponse(res, fallback) {
-  if (res.status === 502 || res.status === 503) {
+  if ([422, 502, 503].includes(res.status)) {
     try {
       const body = await res.json()
       if (typeof body.detail === 'string') return body.detail
