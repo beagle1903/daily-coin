@@ -2,6 +2,7 @@
 Shared portfolio generation service used by both CLI (main.py) and API (server.py).
 """
 import asyncio
+import dataclasses
 import weakref
 
 from binance_client import (
@@ -29,6 +30,7 @@ from logic import (
     compute_bucket_stats,
     evaluate_performance,
     format_pick_explanation,
+    last_portfolio_winners,
     load_coin_scores,
     pick_portfolio,
     theme_cap_allows,
@@ -37,6 +39,10 @@ from logic import (
 from news import analyze_news_impact, get_latest_news
 
 INCLUDED_NOTE = "It is always included by your settings."
+
+
+def held_note(change):
+    return f"It was held from the last portfolio, where it gained {change * 100:+.2f}%."
 
 
 def _fill_bucket(picks, candidates, count, prices, scores, required=(), max_per_theme=0):
@@ -129,6 +135,7 @@ async def generate_portfolio(
     exclude_symbols=(),
     include_symbols=(),
     max_per_theme: int = 0,
+    hold_winners: bool = False,
 ):
     """
     Runs the pipeline. Runs in the same process are serialized: a second request
@@ -142,6 +149,10 @@ async def generate_portfolio(
     ``exclude_symbols`` and ``include_symbols`` are base tickers ("BTC") never or
     always picked; ``max_per_theme`` caps picks of one theme per bucket (0 = off).
     Both selection modes respect them.
+
+    ``hold_winners`` keeps the coins that gained in the newest saved portfolio (once
+    it is evaluated) and picks only the other slots; the result then has
+    ``held_winners``, and each kept pick has ``held_return``.
 
     :raises ValueError: for invalid selection options.
     :raises ConstraintError: when the constraints cannot be met this run. Past
@@ -157,7 +168,8 @@ async def generate_portfolio(
     constraints = Constraints.from_bases(exclude_symbols, include_symbols, max_per_theme)
     async with _run_lock():
         return await _generate_portfolio(
-            stable_count, volatile_count, variance_percentile, llm_provider, model, constraints
+            stable_count, volatile_count, variance_percentile, llm_provider, model, constraints,
+            hold_winners,
         )
 
 
@@ -168,6 +180,7 @@ async def _generate_portfolio(
     llm_provider: str,
     model: str | None,
     constraints: Constraints,
+    hold_winners: bool = False,
 ):
     """
     Full portfolio generation pipeline:
@@ -238,6 +251,9 @@ async def _generate_portfolio(
             # Score this run with the new results; they are saved at the end
             history = updated_history
 
+    # Hold-winners mode: gainers of the newest portfolio, judged on the evaluation above
+    winners = last_portfolio_winners(history) if hold_winners else {}
+
     # 3. Fetch news and market data concurrently
     # Sentiment uses the wider set of headlines; only the newest few are displayed
     news_task = get_latest_news(limit=NEWS_ANALYZE_LIMIT)
@@ -272,7 +288,7 @@ async def _generate_portfolio(
         stable_picks, volatile_picks = pick_portfolio(
             available_stable, available_volatile, scores,
             stable_count=stable_count, volatile_count=volatile_count,
-            constraints=constraints,
+            constraints=constraints, held=list(winners),
         )
     except ConstraintError:
         await save()
@@ -315,6 +331,7 @@ async def _generate_portfolio(
         await save()
         raise
     final_portfolio = final_stable + final_volatile
+    held = [coin for coin in final_portfolio if coin in winners]
 
     if not final_portfolio:
         await save()
@@ -343,7 +360,10 @@ async def _generate_portfolio(
                     "volatile_count": volatile_count,
                     "variance_percentile": variance_percentile,
                 },
-                constraints=constraints,
+                # Held coins are fixed: the model must keep them like always-include coins
+                constraints=dataclasses.replace(
+                    constraints, include=constraints.include | frozenset(held)
+                ),
             )
         except LLMError:
             await save()
@@ -369,6 +389,8 @@ async def _generate_portfolio(
             note = {"selection_note": f"It was chosen by the model {model} from a shortlist."}
         elif coin in constraints.include:
             note = {"selection_note": INCLUDED_NOTE}
+        elif coin in winners:
+            note = {"selection_note": held_note(winners[coin])}
         else:
             note = {}
         explanation = {
@@ -391,6 +413,8 @@ async def _generate_portfolio(
         })
         if selection is not None:
             portfolio_items[-1]["reason"] = selection["reasons"][coin]
+        if coin in winners:
+            portfolio_items[-1]["held_return"] = winners[coin]
 
     if is_mock:
         await save()
@@ -407,4 +431,6 @@ async def _generate_portfolio(
     }
     if selection is not None:
         result["selection"] = selection
+    if hold_winners:
+        result["held_winners"] = [coin for coin in final_portfolio if coin in winners]
     return result

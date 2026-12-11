@@ -7,6 +7,7 @@ from constants import (
     COIN_THEMES,
     DEFAULT_STABLE_COUNT,
     DEFAULT_VOLATILE_COUNT,
+    HOLD_WINNER_MIN_RETURN,
     INITIAL_SCORE,
     MACD_ADJUSTMENT,
     MAX_PER_RECORD_ADJUSTMENT,
@@ -329,10 +330,43 @@ def sample_bucket(population, k, scores, required=(), max_per_theme=0):
     return selected
 
 
+def last_portfolio_winners(history, min_return=HOLD_WINNER_MIN_RETURN):
+    """
+    Coins of the newest saved portfolio whose return is above ``min_return``,
+    as coin -> return, best first. Empty when the newest record is not evaluated
+    yet (too young), so a run then picks a fresh portfolio.
+    """
+    if not history:
+        return {}
+    newest = max(history, key=lambda record: record.get("timestamp", 0))
+    if not newest.get("evaluated"):
+        return {}
+    gains = (newest.get("performance") or {}).items()
+    winners = sorted(
+        ((coin, change) for coin, change in gains if change > min_return),
+        key=lambda item: (-item[1], item[0]),
+    )
+    return dict(winners)
+
+
+def _with_held(bucket, count, required, held, max_per_theme):
+    """
+    ``required`` plus the ``held`` coins that are in ``bucket``, in ``held`` order,
+    while there is room for ``count`` picks and the theme cap allows.
+    """
+    keep = list(required)
+    for coin in held:
+        if len(keep) >= count:
+            break
+        if coin in bucket and coin not in keep and theme_cap_allows(keep, coin, max_per_theme):
+            keep.append(coin)
+    return keep
+
+
 def pick_portfolio(
     available_stable, available_volatile, scores,
     stable_count=DEFAULT_STABLE_COUNT, volatile_count=DEFAULT_VOLATILE_COUNT,
-    constraints=NO_CONSTRAINTS,
+    constraints=NO_CONSTRAINTS, held=(),
 ):
     """
     Pure function that selects stable and volatile picks based on scores.
@@ -342,19 +376,28 @@ def pick_portfolio(
     coins are picked first, the theme cap holds per bucket, and a bucket that cannot
     be filled raises ``ConstraintError``.
 
+    ``held`` coins (hold-winners mode, best first) are kept in whichever bucket they
+    are available in this run, after the always-include coins and within the count
+    and theme cap; the rest of each bucket is sampled. A held coin that is not
+    available (excluded, or no market data) is dropped.
+
     :param available_stable: List of stable symbols sorted by variance (lowest first)
     :param available_volatile: List of volatile symbols sorted by variance
     :param scores: Dict of symbol -> score
     :param stable_count: Number of stable coins to select
     :param volatile_count: Number of volatile coins to select
     :param constraints: Optional ``Constraints``
+    :param held: Optional coins to keep from the last portfolio, best first
     :return: (selected_stable_picks, selected_volatile_picks)
     """
     if not constraints.active:
-        return (
-            sample_bucket(available_stable, min(stable_count, len(available_stable)), scores),
-            sample_bucket(available_volatile, min(volatile_count, len(available_volatile)), scores),
-        )
+        picks = []
+        for available, count in (
+            (available_stable, stable_count), (available_volatile, volatile_count),
+        ):
+            k = min(count, len(available))
+            picks.append(sample_bucket(available, k, scores, _with_held(available, k, (), held, 0)))
+        return picks[0], picks[1]
 
     buckets = {
         "Stable": [c for c in available_stable if c not in constraints.exclude],
@@ -364,7 +407,11 @@ def pick_portfolio(
     required = plan_constraints(buckets, counts, constraints)
     picks = {
         bucket: sample_bucket(
-            buckets[bucket], counts[bucket], scores, required[bucket], constraints.max_per_theme
+            buckets[bucket], counts[bucket], scores,
+            _with_held(
+                buckets[bucket], counts[bucket], required[bucket], held, constraints.max_per_theme
+            ),
+            constraints.max_per_theme,
         )
         for bucket in buckets
     }

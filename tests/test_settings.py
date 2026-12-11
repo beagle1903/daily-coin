@@ -44,6 +44,7 @@ def test_first_update_creates_the_file(settings_file):
         "exclude_symbols": [],
         "include_symbols": [],
         "max_per_theme": 0,
+        "hold_winners": False,
     }
 
 
