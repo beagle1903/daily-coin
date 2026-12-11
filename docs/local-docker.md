@@ -33,6 +33,12 @@ docker compose run --rm workspace python main.py run
 docker compose run --rm workspace python -m pytest
 ```
 
+The daily digest (`python main.py digest`, see the README) runs the same way, for example from Task Scheduler or cron on the host:
+
+```powershell
+docker compose run --rm workspace python main.py digest
+```
+
 Or attach to a running stack:
 
 ```powershell

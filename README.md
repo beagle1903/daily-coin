@@ -71,6 +71,9 @@ python main.py run --hold-winners
 
 # Show past portfolio performance
 python main.py history
+
+# Unattended daily run: plain-text one-pager, exit code 0 or 1 (see Daily digest)
+python main.py digest
 ```
 
 Without options, `run` uses the settings saved in `settings.json` (the same ones the dashboard edits). The file is created the first time settings are saved from the dashboard; until then the defaults apply (3 stable, 6 volatile, lowest 33.3% of coins by variance count as stable).
@@ -80,6 +83,23 @@ Settings can also hold an exclude list (never pick), an always-include list and 
 
 ### Hold winners
 By default every run picks a fresh portfolio. With hold winners on (the `hold_winners` setting, the dashboard's "Hold winners" box, or `--hold-winners` for one run), the coins of the last portfolio that gained are kept and only the other slots are picked fresh. Kept coins go to the bucket today's variance puts them in, after any always-include coins, within the counts and the theme cap; an excluded coin is not kept. The last portfolio must be evaluated first, so a run less than an hour after the previous one picks fresh. The CLI prints which coins were held; the dashboard tags them "Held".
+
+### Daily digest
+`python main.py digest` is meant for a scheduler. It takes no options: it uses the saved settings (including hold winners) and quant selection. It evaluates the previous portfolio, saves a new one to `history.json` and prints a plain-text one-pager: the previous portfolio's return vs BTC, each coin's change, and the new picks. It exits with **0** when a portfolio was saved and **1** on any failure, with the reason on stderr. A run on mock data (Binance unreachable, or `OFFLINE_MOCK=true`) saves nothing, so it counts as a failure. Nothing runs in the background: schedule the command once a day. Start it in the repo folder, because `settings.json`, `history.json` and `.env` are read from the working directory.
+
+Windows Task Scheduler (PowerShell; runs daily at 08:00 and appends to `digest.log`):
+```powershell
+schtasks /Create /TN "DailyCoinDigest" /SC DAILY /ST 08:00 /TR "cmd /c cd /d C:\path\to\daily-coin && venv\Scripts\python.exe main.py digest >> digest.log 2>&1"
+```
+
+cron on Linux or macOS (`crontab -e`):
+```cron
+0 8 * * * cd /path/to/daily-coin && venv/bin/python main.py digest >> digest.log 2>&1
+```
+
+With Docker Compose, schedule `docker compose run --rm workspace python main.py digest` from the repo folder in the same way (see [docs/local-docker.md](docs/local-docker.md)).
+
+A run less than an hour after the previous one cannot evaluate it yet (see `MIN_EVALUATION_AGE_SECONDS`), so keep runs at least an hour apart; once a day is the intended rhythm.
 
 ## LLM selection mode (opt-in)
 By default the app picks coins itself (`quant` mode). In `llm` mode a language model picks them instead, from a shortlist the scorer built: the top 3 x count priced coins of each bucket plus that run's quant picks. The model picks coins only, no weights, and every answer is checked in code (shortlisted ids, no repeats, exact count per bucket). One retry, then the run fails; it never falls back to the quant picks.
