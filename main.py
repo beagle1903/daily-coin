@@ -9,6 +9,7 @@ if sys.platform == "win32":
         pass
 
 import logging
+import time
 from datetime import datetime
 from enum import Enum
 from typing import Annotated, Optional
@@ -345,6 +346,104 @@ def run_portfolio(
     except ConstraintError as e:
         console.print(f"[bold red]Constraints cannot be met:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=2) from None
+
+def _percent(value: float) -> str:
+    return f"{value * 100:+.2f}%"
+
+
+def _when(timestamp: float) -> str:
+    return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
+
+
+def format_digest(result: dict, now: float) -> list[str]:
+    """
+    Plain-text one-pager of a run for unattended use (logs, mail): the previous
+    portfolio's result vs BTC, then the new picks. No colours or tables.
+    """
+    lines = [f"Daily Coin digest, {_when(now)}", ""]
+
+    evaluations = result.get("evaluation_results", [])
+    for evaluation in evaluations:
+        average = evaluation.get("portfolio_return")
+        if average is None:
+            average = portfolio_return(evaluation.get("performance") or {})
+        summary = f"Previous portfolio from {_when(evaluation['timestamp'])}:"
+        if average is not None:
+            summary += f" {_percent(average)}"
+            btc = evaluation.get("btc_return")
+            if btc is None:
+                summary += ", BTC price unavailable"
+            else:
+                verdict = "beat" if average > btc else "trailed"
+                summary += f" vs BTC {_percent(btc)} ({verdict} BTC by {abs(average - btc) * 100:.2f} pts)"
+        lines.append(summary)
+        performance = evaluation.get("performance") or {}
+        if performance:
+            lines.append("  " + " | ".join(
+                f"{coin.replace('USDT', '')} {_percent(change)}" for coin, change in performance.items()
+            ))
+    if not evaluations:
+        held = result.get("held_evaluations", 0)
+        if held:
+            lines.append(
+                f"Previous portfolio: not evaluated yet ({held} less than "
+                f"{MIN_EVALUATION_AGE_SECONDS // 60} minutes old)."
+            )
+        else:
+            lines.append("Previous portfolio: none to evaluate.")
+
+    portfolio = result.get("portfolio", [])
+    stable = sum(1 for item in portfolio if item["type"] == "Stable")
+    lines += ["", f"New portfolio ({stable} stable, {len(portfolio) - stable} volatile), saved to history:"]
+    for item in portfolio:
+        row = (
+            f"  {item['display_name']:<8} {item['type']:<9} {format_price(item['price']):>16}"
+            f"  score {item['score']:5.2f}"
+        )
+        if item.get("held_return") is not None:
+            row += f"  held ({_percent(item['held_return'])})"
+        lines.append(row)
+    if result.get("held_winners") == []:
+        lines.append("Hold winners: nothing held, so all picks are new.")
+    return lines
+
+
+@app.command(name="digest")
+def daily_digest():
+    """
+    Unattended daily run for cron or Task Scheduler: evaluates the previous
+    portfolio, saves a new one with the saved settings, and prints a plain-text
+    one-pager. Exits 0 when a portfolio was saved and 1 on any failure (including
+    mock data, which is not saved).
+    """
+    settings = load_settings()
+    try:
+        result = asyncio.run(generate_portfolio(
+            stable_count=settings.stable_count,
+            volatile_count=settings.volatile_count,
+            variance_percentile=settings.variance_percentile,
+            exclude_symbols=settings.exclude_symbols,
+            include_symbols=settings.include_symbols,
+            max_per_theme=settings.max_per_theme,
+            hold_winners=settings.hold_winners,
+        ))
+    except Exception as e:  # an unattended run reports every failure as exit 1
+        typer.echo(f"Daily Coin digest failed: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    if "error" in result:
+        typer.echo(f"Daily Coin digest failed: {result['error']}", err=True)
+        raise typer.Exit(code=1)
+    if result.get("mock"):
+        typer.echo(
+            "Daily Coin digest failed: Binance is unavailable, so the run used mock data "
+            "and saved nothing.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
+    typer.echo("\n".join(format_digest(result, time.time())))
+
 
 @app.command(name="history")
 def show_history():
