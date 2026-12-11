@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_va
 from constants import (
     CONSTRAINT_SYMBOL_PATTERN,
     CONSTRAINT_SYMBOLS_MAX,
+    DEFAULT_HOLD_WINNERS,
     DEFAULT_MAX_PER_THEME,
     DEFAULT_STABLE_COUNT,
     DEFAULT_VARIANCE_PERCENTILE,
@@ -65,6 +66,8 @@ class SettingsModel(BaseModel):
     exclude_symbols: list[str] = Field(default_factory=list)
     include_symbols: list[str] = Field(default_factory=list)
     max_per_theme: int = Field(default=DEFAULT_MAX_PER_THEME, ge=0, le=PORTFOLIO_COUNT_MAX)
+    # Hold winners (#22): keep the last portfolio's gainers, replace only the rest
+    hold_winners: bool = DEFAULT_HOLD_WINNERS
 
     @field_validator("exclude_symbols", "include_symbols", mode="before")
     @classmethod
@@ -89,6 +92,7 @@ class SettingsUpdate(BaseModel):
     exclude_symbols: list[str] | None = None
     include_symbols: list[str] | None = None
     max_per_theme: int | None = Field(default=None, ge=0, le=PORTFOLIO_COUNT_MAX)
+    hold_winners: bool | None = None
 
     @field_validator("exclude_symbols", "include_symbols", mode="before")
     @classmethod

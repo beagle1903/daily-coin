@@ -118,6 +118,12 @@ CONSTRAINT_SYMBOL_PATTERN = r"^[A-Z0-9]{1,20}$"
 QUOTE_ASSET = "USDT"
 # Theme cap per bucket; 0 means no cap
 DEFAULT_MAX_PER_THEME = 0
+
+# Hold winners (#22): with the mode on, coins of the last evaluated portfolio whose
+# return is above this are kept; the other slots are picked fresh. Off by default.
+DEFAULT_HOLD_WINNERS = False
+HOLD_WINNER_MIN_RETURN = 0.0
+
 # A small explicit theme map, from docs/crypto_coin_mental_models_and_grouping_report.md
 # plus a few well-known meme coins. Coins that are not listed have no theme and are
 # never capped.

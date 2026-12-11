@@ -19,12 +19,15 @@
 - LLM selection mode (#73): opt-in `selection_mode="llm"` via OpenRouter, picks only. Not yet tried with a real model call.
 - Strategy vs BTC (#20): evaluated records carry `portfolio_return` and `btc_return`; each run saves the BTC entry price even if BTC is not in the universe. Older records show BTC as unavailable.
 - Constraints (#21): exclude list, always-include list and per-bucket theme cap in settings, CLI options and the dashboard; both selection modes respect them (ADR 009). Not yet tried on a live Binance run.
+- Hold winners (#22): opt-in `hold_winners` setting, CLI `--hold-winners/--no-hold-winners`, dashboard checkbox and "Held" tag, `/run-cli hold|fresh` (ADR 010). Not yet tried on a live Binance run.
 - Coverage gate (#77): CI runs `pytest --cov` and fails below `fail_under` (95) in `pyproject.toml`; measured 96% on app modules (tests excluded). Raise the threshold as coverage grows. Frontend has no tests, so no frontend coverage.
 
 ## Open work
-See GitHub Issues. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: #22 hold vs regenerate, #23 daily digest (suggested order). Icebox: #13 (see AGENTS.md).
+See GitHub Issues. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: #23 daily digest. Icebox: #13 (see AGENTS.md).
 
 ## Last session
+#22 on branch `issue-22-hold-winners`: `logic.last_portfolio_winners` and `pick_portfolio(held=...)`, `hold_winners` setting, CLI flag and held line, API `held_winners`/`held_return`, dashboard checkbox and tag, `/run-cli hold|fresh`. Tests in `tests/test_hold_winners.py`. Dashboard checked with lint and build only; a live run was not tried.
+
 Branch `docs/single-agent-source`: AGENTS.md is the single source of agent rules (read order, workflow, tests and data, subagent policy); CLAUDE.md imports it and keeps only skills and browser notes; the `mp` skill and this file link to it. Docs only.
 
 #21 on branch `issue-21-constraints`: `logic.Constraints`/`plan_constraints`/`sample_bucket`, `COIN_THEMES` in `constants.py`, new settings fields, `ConstraintError` (API 422, CLI exit 2), LLM prompt and checks, dashboard inputs and theme tag. Tests in `tests/test_constraints.py`. The dashboard header was checked without an API; a live run with constraints and the LLM path with a real model were not tried.

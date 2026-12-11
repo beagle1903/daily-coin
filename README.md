@@ -66,6 +66,8 @@ python main.py run --stable 2 --volatile 4 --variance-percentile 40
 
 # Constraints for one run: never DOGE or PEPE, always BTC, at most 2 coins of one theme per bucket
 python main.py run --exclude DOGE,PEPE --include BTC --max-per-theme 2
+# Keep the last portfolio's winners and replace only the losers (--no-hold-winners for a fresh pick)
+python main.py run --hold-winners
 
 # Show past portfolio performance
 python main.py history
@@ -75,6 +77,9 @@ Without options, `run` uses the settings saved in `settings.json` (the same ones
 
 ### Constraints
 Settings can also hold an exclude list (never pick), an always-include list and a theme cap (the most picks of one theme, such as Meme or Layer-1, in each bucket; 0 = off). The dashboard edits them next to the counts; `--exclude`, `--include` and `--max-per-theme` override them for one run (`--exclude ""` clears the saved list for that run). Themes come from a small map in `constants.py` (`COIN_THEMES`); coins that are not in it are never capped. If the constraints cannot be met (an always-include coin is not tradeable, or too few coins are left to fill a bucket), the run stops with a message and no new portfolio is saved. Both selection modes respect the constraints.
+
+### Hold winners
+By default every run picks a fresh portfolio. With hold winners on (the `hold_winners` setting, the dashboard's "Hold winners" box, or `--hold-winners` for one run), the coins of the last portfolio that gained are kept and only the other slots are picked fresh. Kept coins go to the bucket today's variance puts them in, after any always-include coins, within the counts and the theme cap; an excluded coin is not kept. The last portfolio must be evaluated first, so a run less than an hour after the previous one picks fresh. The CLI prints which coins were held; the dashboard tags them "Held".
 
 ## LLM selection mode (opt-in)
 By default the app picks coins itself (`quant` mode). In `llm` mode a language model picks them instead, from a shortlist the scorer built: the top 3 x count priced coins of each bucket plus that run's quant picks. The model picks coins only, no weights, and every answer is checked in code (shortlisted ids, no repeats, exact count per bucket). One retry, then the run fails; it never falls back to the quant picks.

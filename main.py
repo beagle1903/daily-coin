@@ -107,6 +107,23 @@ def print_constraints(exclude_symbols, include_symbols, max_per_theme) -> None:
         console.print(f"Constraints: {escape('; '.join(parts))}")
 
 
+def print_held_winners(held, portfolio_items) -> None:
+    """Which picks hold-winners mode kept from the last portfolio, with their gain."""
+    if not held:
+        console.print(
+            "Hold winners: nothing held (the last portfolio is not evaluated yet, "
+            "or none of its coins gained), so all picks are new."
+        )
+        return
+    gains = {item["coin"]: item.get("held_return") for item in portfolio_items}
+    kept = ", ".join(
+        f"{coin.replace('USDT', '')} ({gains[coin] * 100:+.2f}%)"
+        if gains.get(coin) is not None else coin.replace("USDT", "")
+        for coin in held
+    )
+    console.print(f"Held from the last portfolio: {escape(kept)}")
+
+
 async def async_run_portfolio(
     stable_count: int, volatile_count: int, variance_percentile: float, **selection_options
 ):
@@ -209,6 +226,8 @@ async def async_run_portfolio(
         )
 
     console.print(p_table)
+    if "held_winners" in result:
+        print_held_winners(result["held_winners"], portfolio_items)
     if result.get("selection"):
         console.print("\n[bold yellow]LLM selection[/bold yellow]")
         print_selection(result["selection"])
@@ -264,6 +283,14 @@ def run_portfolio(
             help="Most picks of one theme (e.g. Meme) per bucket; 0 = no cap (default: saved settings)",
         ),
     ] = None,
+    hold_winners: Annotated[
+        Optional[bool],
+        typer.Option(
+            "--hold-winners/--no-hold-winners",
+            help="Keep the last portfolio's coins that gained and replace only the rest "
+                 "(default: saved settings, off)",
+        ),
+    ] = None,
 ):
     """
     Evaluates the previous portfolio (if any) and generates a new portfolio of coins.
@@ -310,6 +337,7 @@ def run_portfolio(
             exclude_symbols=exclude_symbols,
             include_symbols=include_symbols,
             max_per_theme=max_per_theme if max_per_theme is not None else settings.max_per_theme,
+            hold_winners=hold_winners if hold_winners is not None else settings.hold_winners,
         ))
     except LLMError as e:
         console.print(f"[bold red]{e.code}:[/bold red] {escape(e.message)}")

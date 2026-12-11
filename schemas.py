@@ -3,8 +3,9 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 
-def _llm_only():
-    """A field only LLM runs have; left out otherwise, so quant payloads are unchanged."""
+def _optional():
+    """A field only some runs have (LLM or hold-winners); left out otherwise, so other
+    payloads are unchanged."""
     return Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -53,7 +54,9 @@ class Pick(BaseModel):
     rsi: float
     variance: float
     explanation: Explanation | None = None
-    reason: str | None = _llm_only()
+    reason: str | None = _optional()
+    # Hold-winners mode: the gain in the last portfolio that kept this coin
+    held_return: float | None = _optional()
 
 
 class NewsItem(BaseModel):
@@ -97,7 +100,7 @@ class HistoryRecord(BaseModel):
     portfolio_return: float | None = None
     btc_return: float | None = None
     picks: list[Pick] | None = None
-    selection: Selection | None = _llm_only()
+    selection: Selection | None = _optional()
 
 
 class GenerateResponse(BaseModel):
@@ -107,4 +110,6 @@ class GenerateResponse(BaseModel):
     sentiment_impacts: list[SentimentImpact]
     portfolio: list[Pick]
     mock: bool
-    selection: Selection | None = _llm_only()
+    selection: Selection | None = _optional()
+    # Hold-winners mode only: coins kept from the last portfolio (may be empty)
+    held_winners: list[str] | None = _optional()

@@ -153,6 +153,7 @@ async def generate_portfolio(
         exclude_symbols=persistent_settings.exclude_symbols,
         include_symbols=persistent_settings.include_symbols,
         max_per_theme=persistent_settings.max_per_theme,
+        hold_winners=persistent_settings.hold_winners,
     )
 
     if "error" in result:
@@ -168,6 +169,7 @@ async def generate_portfolio(
         "portfolio": result.get("portfolio", []),
         "mock": result.get("mock", False),
     }
-    if "selection" in result:
-        response["selection"] = result["selection"]
+    for key in ("selection", "held_winners"):
+        if key in result:
+            response[key] = result[key]
     return response

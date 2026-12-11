@@ -222,6 +222,8 @@ function App() {
   const [excludeText, setExcludeText] = useState('')
   const [includeText, setIncludeText] = useState('')
   const [maxPerTheme, setMaxPerTheme] = useState(0)
+  // Hold winners (#22): keep the last portfolio's gainers, replace only the rest
+  const [holdWinners, setHoldWinners] = useState(false)
   const [selectionMode, setSelectionMode] = useState('quant')
   const [llmModel, setLlmModel] = useState(DEFAULT_LLM_MODEL)
   // LLM metadata of the cards on screen (null for quant runs)
@@ -250,6 +252,7 @@ function App() {
         exclude_symbols: symbolList(excludeText),
         include_symbols: symbolList(includeText),
         max_per_theme: maxPerTheme,
+        hold_winners: holdWinners,
       })
       showConstraints(saved)
 
@@ -282,6 +285,7 @@ function App() {
     setExcludeText((settings.exclude_symbols || []).join(', '))
     setIncludeText((settings.include_symbols || []).join(', '))
     setMaxPerTheme(settings.max_per_theme || 0)
+    setHoldWinners(Boolean(settings.hold_winners))
   }
 
   // On load, read settings and history only. The latest saved portfolio is shown
@@ -417,6 +421,19 @@ function App() {
               disabled={initializing}
               className="settings-input"
             />
+            <label
+              htmlFor="hold-winners-input"
+              title="Keep the last portfolio's coins that gained and replace only the rest"
+            >
+              Hold winners:
+            </label>
+            <input
+              id="hold-winners-input"
+              type="checkbox"
+              checked={holdWinners}
+              onChange={(e) => setHoldWinners(e.target.checked)}
+              disabled={initializing}
+            />
           </div>
           <button 
             onClick={generatePortfolio} 
@@ -488,6 +505,11 @@ function App() {
                       <div className="coin-card-header">
                         <span className="coin-symbol">{coin.display_name}</span>
                         <span className="coin-badges">
+                          {coin.held_return != null && (
+                            <span className="coin-theme" title="Kept from the last portfolio">
+                              Held {formatPercent(coin.held_return)}
+                            </span>
+                          )}
                           {coin.theme && <span className="coin-theme">{coin.theme}</span>}
                           <span className={`coin-badge ${coin.type.toLowerCase()}`}>
                             {coin.type}
