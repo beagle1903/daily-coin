@@ -21,12 +21,15 @@
 - Constraints (#21): exclude list, always-include list and per-bucket theme cap in settings, CLI options and the dashboard; both selection modes respect them (ADR 009). Not yet tried on a live Binance run.
 - Hold winners (#22): opt-in `hold_winners` setting, CLI `--hold-winners/--no-hold-winners`, dashboard checkbox and "Held" tag, `/run-cli hold|fresh` (ADR 010). Not yet tried on a live Binance run.
 - Daily digest (#23): `main.py digest` for cron/Task Scheduler, plain-text one-pager, exit 0/1, sample schedules in the README (ADR 011). Checked offline (mock run exits 1); a live run was not tried.
+- Midas allowlist (#89): `midas_coins.json` matches the 358 coins on https://www.getmidas.com/canli-kripto/ as of 2026-12-21; it is copied by hand, so recheck it now and then.
 - Coverage gate (#77): CI runs `pytest --cov` and fails below `fail_under` (95) in `pyproject.toml`; measured 96% on app modules (tests excluded). Raise the threshold as coverage grows. Frontend has no tests, so no frontend coverage.
 
 ## Open work
 See GitHub Issues. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: empty (email delivery for the digest is a possible follow-up). Icebox: #13 (see AGENTS.md).
 
 ## Last session
+#89 on branch `issue-89-midas-coin-list`: refreshed `midas_coins.json` from the Midas live crypto table (80 added, 9 removed or renamed: RONIN→RON, MANTRA→OM, AI16Z→ELIZAOS; RONIN and MANTRA kept as Binance aliases) and described the allowlist in `docs/architecture.md`.
+
 #23 on branch `issue-23-daily-digest`: `digest` command and `format_digest` in `main.py`, tests in `tests/test_digest.py`, README "Daily digest" with Task Scheduler/cron/Compose samples, `digest.log` gitignored.
 
 #22 on branch `issue-22-hold-winners`: `logic.last_portfolio_winners` and `pick_portfolio(held=...)`, `hold_winners` setting, CLI flag and held line, API `held_winners`/`held_return`, dashboard checkbox and tag, `/run-cli hold|fresh`. Tests in `tests/test_hold_winners.py`. Dashboard checked with lint and build only; a live run was not tried.
