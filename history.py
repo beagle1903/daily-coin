@@ -5,7 +5,7 @@ from typing import Any, Callable, Dict, List
 
 from filelock import FileLock
 
-from constants import HISTORY_TTL_SECONDS
+from constants import HISTORY_TTL_SECONDS, STRATEGY_VERSION
 
 
 class JsonHistoryRepository:
@@ -75,6 +75,7 @@ def _new_record(
         "portfolio": portfolio,
         "entry_prices": prices,
         "evaluated": False,
+        "strategy_version": STRATEGY_VERSION,
     }
     if picks is not None:
         record["picks"] = picks

@@ -1,0 +1,208 @@
+"""Fixed 7-day strategy score vs BTC (#86). Fixed history and klines, no network."""
+from unittest.mock import MagicMock, patch
+
+import pytest
+from typer.testing import CliRunner
+
+import binance_client
+from history import _new_record
+from main import app, format_scores
+from scoring import DAY_SECONDS, is_pending, score_history, verdict
+
+runner = CliRunner()
+
+BASE = 1_760_000_000 // DAY_SECONDS * DAY_SECONDS  # a UTC midnight
+NOW = BASE + 60 * DAY_SECONDS
+
+
+def _day_ms(ts):
+    return int(ts // DAY_SECONDS * DAY_SECONDS) * 1000
+
+
+def build(runs, version="v1", start_day=0):
+    """
+    ``runs`` is a list of (portfolio_return, btc_return). Run i is saved at noon of
+    day start_day + i with coin C<i>; returns history and the daily closes.
+    """
+    history, closes = [], {"BTCUSDT": {}}
+    for i, (p, b) in enumerate(runs):
+        ts = BASE + (start_day + i) * DAY_SECONDS + 12 * 3600
+        exit_day = _day_ms(ts + 7 * DAY_SECONDS)
+        coin = f"C{start_day + i}USDT"
+        closes[coin] = {exit_day: 100 * (1 + p)}
+        closes["BTCUSDT"][exit_day] = 50_000.0
+        record = {
+            "timestamp": ts,
+            "portfolio": [coin],
+            "entry_prices": {coin: 100.0, "BTCUSDT": 50_000.0 / (1 + b)},
+        }
+        if version:
+            record["strategy_version"] = version
+        history.append(record)
+    return history, closes
+
+
+def fetcher(closes, calls=None):
+    def fetch(symbol, start_ms, end_ms):
+        if calls is not None:
+            calls.append(symbol)
+        return {d: c for d, c in closes.get(symbol, {}).items() if start_ms <= d <= end_ms}
+    return fetch
+
+
+def by_version(scores):
+    return {s.version: s for s in scores}
+
+
+def test_insufficient_data_with_backfill_pending_and_same_hour():
+    history, closes = build([(0.05, 0.01), (-0.02, 0.01), (0.03, 0.00)])
+    # A run 30 minutes after the first one counts as the same run
+    duplicate = dict(history[0], timestamp=history[0]["timestamp"] + 1800)
+    # An old record with no version and no saved BTC price: BTC is backfilled
+    # from the close of its entry day
+    old_ts = BASE + 10 * DAY_SECONDS + 3600
+    old = {"timestamp": old_ts, "portfolio": ["OLDUSDT"], "entry_prices": {"OLDUSDT": 10.0}}
+    closes["OLDUSDT"] = {_day_ms(old_ts + 7 * DAY_SECONDS): 11.0}
+    closes["BTCUSDT"][_day_ms(old_ts)] = 40_000.0
+    closes["BTCUSDT"][_day_ms(old_ts + 7 * DAY_SECONDS)] = 42_000.0
+    # Saved 3 days before NOW: its 7-day close is still in the future
+    pending = {"timestamp": NOW - 3 * DAY_SECONDS, "portfolio": ["C0USDT"],
+               "entry_prices": {"C0USDT": 1.0}, "strategy_version": "v1"}
+    calls = []
+    scores = score_history(history + [duplicate, old, pending], fetcher(closes, calls), NOW)
+
+    assert [s.version for s in scores] == ["unversioned", "v1"]  # current version last
+    v1, unversioned = by_version(scores)["v1"], by_version(scores)["unversioned"]
+    assert v1.n == 3 and v1.pending == 1
+    assert v1.mean_excess == pytest.approx((0.04 - 0.03 + 0.03) / 3)
+    assert v1.beat_rate == pytest.approx(2 / 3)
+    assert v1.first == history[0]["timestamp"] and v1.last == history[2]["timestamp"]
+    assert verdict(v1) == "insufficient_data"
+    assert unversioned.n == 1
+    assert unversioned.mean_excess == pytest.approx(0.10 - 0.05)
+    assert sorted(calls) == sorted(set(calls))  # one request per symbol
+
+
+def test_pass_needs_positive_mean_and_half_the_runs():
+    history, closes = build([(0.05, 0.01)] * 20 + [(0.0, 0.02)] * 10)
+    v1 = by_version(score_history(history, fetcher(closes), NOW))["v1"]
+    assert v1.n == 30
+    assert v1.mean_excess == pytest.approx(0.02)
+    assert v1.beat_rate == pytest.approx(2 / 3)
+    assert verdict(v1) == "pass"
+
+
+@pytest.mark.parametrize("runs, mean_excess, beat_rate", [
+    ([(0.01, 0.0)] * 15 + [(0.0, 0.03)] * 15, -0.01, 0.5),  # beats half, mean below 0
+    ([(0.10, 0.0)] * 10 + [(0.0, 0.01)] * 20, 0.08 / 3, 1 / 3),  # mean above 0, beats a third
+])
+def test_flag(runs, mean_excess, beat_rate):
+    history, closes = build(runs)
+    v1 = by_version(score_history(history, fetcher(closes), NOW))["v1"]
+    assert v1.n == 30
+    assert v1.mean_excess == pytest.approx(mean_excess)
+    assert v1.beat_rate == pytest.approx(beat_rate)
+    assert verdict(v1) == "flag"
+
+
+def test_record_without_prices_is_unscorable_and_empty_history_is_insufficient():
+    history, closes = build([(0.05, 0.01)])
+    del closes["BTCUSDT"]
+    v1 = by_version(score_history(history, fetcher(closes), NOW))["v1"]
+    assert v1.n == 0 and v1.unscorable == 1
+    assert v1.mean_excess is None and v1.beat_rate is None and v1.first is None
+
+    scores = score_history([], fetcher({}), NOW)
+    assert [s.version for s in scores] == ["v1"]
+    assert verdict(scores[0]) == "insufficient_data"
+
+
+def test_pending_until_the_exit_day_closes():
+    record = {"timestamp": BASE + 12 * 3600}
+    exit_day_end = BASE + 8 * DAY_SECONDS
+    assert is_pending(record, exit_day_end - 1)
+    assert not is_pending(record, exit_day_end)
+
+
+def test_new_records_carry_the_strategy_version():
+    assert _new_record(["BTCUSDT"], {}, None)["strategy_version"] == "v1"
+
+
+def test_format_scores_rows_and_verdict():
+    history, closes = build([(0.05, 0.01)] * 20 + [(0.0, 0.02)] * 10)
+    old, old_closes = build([(0.0, 0.01)], version=None, start_day=40)
+    closes["C40USDT"] = old_closes["C40USDT"]
+    closes["BTCUSDT"].update(old_closes["BTCUSDT"])
+    lines = format_scores(score_history(history + old, fetcher(closes), NOW))
+    rows = [line for line in lines if line.startswith(("v1 ", "unversioned "))]
+    assert rows[0].split()[:4] == ["unversioned", "1", "-1.00%", "0%"]
+    assert rows[1].split()[:4] == ["v1", "30", "+2.00%", "67%"]
+    assert rows[1].endswith("pass")
+    assert lines[-1].startswith("Verdict (v1): pass")
+
+
+def test_format_scores_insufficient_reason():
+    lines = format_scores(score_history([], fetcher({}), NOW))
+    assert lines[-1] == "Verdict (v1): insufficient_data (n=0 < 30 seven-day scores)"
+    assert "flag" in format_scores(score_history(*_flag_args()))[-1]
+
+
+def _flag_args():
+    history, closes = build([(0.0, 0.01)] * 30)
+    return history, fetcher(closes), NOW
+
+
+def test_score_command_prints_table():
+    history, closes = build([(0.05, 0.01)])
+    with patch("main.get_sync_client", return_value=object()), \
+         patch("main.load_history", return_value=history), \
+         patch("main.get_daily_closes", fetcher(closes)), \
+         patch("main.time.time", return_value=NOW):
+        outcome = runner.invoke(app, ["score"])
+    assert outcome.exit_code == 0
+    assert "Verdict (v1): insufficient_data (n=1 < 30" in outcome.output
+
+
+def test_score_command_fails_without_binance():
+    with patch("main.get_sync_client", return_value=None):
+        outcome = runner.invoke(app, ["score"])
+    assert outcome.exit_code == 1
+    assert "Binance is unavailable" in outcome.output
+
+
+def test_score_command_fails_when_a_kline_fetch_fails():
+    history, closes = build([(0.05, 0.01)])
+
+    def fetch(symbol, start_ms, end_ms):
+        return None if symbol == "BTCUSDT" else fetcher(closes)(symbol, start_ms, end_ms)
+
+    with patch("main.get_sync_client", return_value=object()), \
+         patch("main.load_history", return_value=history), \
+         patch("main.get_daily_closes", fetch), \
+         patch("main.time.time", return_value=NOW):
+        outcome = runner.invoke(app, ["score"])
+    assert outcome.exit_code == 1
+    assert "daily klines could not be fetched for BTCUSDT" in outcome.output
+    assert "Verdict" not in outcome.output
+
+
+def test_get_daily_closes_skips_the_open_candle():
+    client = MagicMock()
+    now_ms = 2_000_000_000_000
+    client.get_klines.return_value = [
+        [1000, "1", "1", "1", "10.5", "0", now_ms - 1],
+        [2000, "1", "1", "1", "11.5", "0", now_ms + 1],  # today's candle, not closed
+    ]
+    with patch("binance_client.get_sync_client", return_value=client), \
+         patch("binance_client._time.time", return_value=now_ms / 1000):
+        assert binance_client.get_daily_closes("BTCUSDT", 0, 5000) == {1000: 10.5}
+    assert client.get_klines.call_args.kwargs["interval"] == "1d"
+
+
+def test_get_daily_closes_none_when_unavailable():
+    with patch("binance_client.get_sync_client", return_value=None):
+        assert binance_client.get_daily_closes("BTCUSDT", 0, 1) is None
+    client = MagicMock()
+    client.get_klines.side_effect = RuntimeError("boom")
+    with patch("binance_client.get_sync_client", return_value=client):
+        assert binance_client.get_daily_closes("BTCUSDT", 0, 1) is None

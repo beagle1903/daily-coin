@@ -67,8 +67,27 @@ PORTFOLIO_GENERATE_RATE_LIMIT = "10/minute"
 MIN_EVALUATION_AGE_SECONDS = 3600  # 1 hour
 # Evaluated portfolios are compared with holding this coin over the same interval
 BENCHMARK_SYMBOL = "BTCUSDT"
-# Saved portfolios older than this are dropped from history.json.
-HISTORY_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
+# Saved portfolios older than this are dropped from history.json. It is longer than
+# the learning window so `main.py score` can reach SCORE_MIN_RUNS with one run a day (#92).
+HISTORY_TTL_SECONDS = 90 * 24 * 60 * 60  # 90 days
+# Only evaluated records saved within this window feed the history adjustment.
+LEARNING_WINDOW_SECONDS = 30 * 24 * 60 * 60  # 30 days
+
+# Strategy scoring (#86). New history records carry STRATEGY_VERSION; records saved
+# before the tag existed count as UNVERSIONED_STRATEGY. Bump the version whenever the
+# picker changes, so `main.py score` judges each strategy on its own runs.
+STRATEGY_VERSION = "v1"
+UNVERSIONED_STRATEGY = "unversioned"
+# Each portfolio is scored at a fixed horizon from daily klines: the close of the
+# UTC day that contains timestamp + SCORE_HORIZON_SECONDS.
+SCORE_HORIZON_SECONDS = 7 * 24 * 60 * 60  # 7 days
+SCORE_KLINE_INTERVAL = "1d"
+# Verdict bar, fixed in advance: fewer scored runs than this is insufficient_data;
+# otherwise pass needs a mean excess return above 0 and a beat rate of at least
+# SCORE_MIN_BEAT_RATE, else flag. Runs within SCORE_SAME_RUN_SECONDS count as one.
+SCORE_MIN_RUNS = 30
+SCORE_MIN_BEAT_RATE = 0.5
+SCORE_SAME_RUN_SECONDS = 3600
 
 # Scoring Parameters
 SCORE_FLOOR = 1.0

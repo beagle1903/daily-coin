@@ -19,13 +19,20 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from constants import MIN_EVALUATION_AGE_SECONDS, PORTFOLIO_COUNT_MAX
+from binance_client import get_daily_closes, get_sync_client
+from constants import (
+    MIN_EVALUATION_AGE_SECONDS,
+    PORTFOLIO_COUNT_MAX,
+    SCORE_MIN_RUNS,
+    STRATEGY_VERSION,
+)
 from formatting import format_price
 from history import load_history
 from llm_client import LLMError
 from llm_selection import validate_options
 from logic import ConstraintError, portfolio_return
 from portfolio_service import generate_portfolio
+from scoring import PriceFetchError, score_history, verdict
 from settings import load_settings, normalize_symbols
 
 logging.basicConfig(level=logging.WARNING)
@@ -465,6 +472,49 @@ def show_history():
         if record.get("selection"):
             print_selection(record["selection"])
         console.print("")
+def _day(timestamp: float | None) -> str:
+    return "-" if timestamp is None else datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d")
+
+
+def format_scores(scores) -> list[str]:
+    """Plain-text table: one row per strategy version, then the verdict line."""
+    header = f"{'version':<12} {'n':>4} {'mean excess':>12} {'beat BTC':>9}  {'date range':<23} {'pending':>7} {'no price':>8}  verdict"
+    lines = ["7-day score vs BTC (one row per strategy version)", "", header]
+    for s in scores:
+        excess = "-" if s.mean_excess is None else _percent(s.mean_excess)
+        beat = "-" if s.beat_rate is None else f"{s.beat_rate * 100:.0f}%"
+        dates = f"{_day(s.first)} to {_day(s.last)}" if s.n else "-"
+        lines.append(
+            f"{s.version:<12} {s.n:>4} {excess:>12} {beat:>9}  {dates:<23} {s.pending:>7} {s.unscorable:>8}  {verdict(s)}"
+        )
+    current = next(s for s in scores if s.version == STRATEGY_VERSION)
+    reason = {
+        "insufficient_data": f"n={current.n} < {SCORE_MIN_RUNS} seven-day scores",
+        "pass": "mean excess > 0 and beats BTC in >= 50% of runs",
+        "flag": "mean excess <= 0 or beats BTC in < 50% of runs",
+    }[verdict(current)]
+    lines += ["", f"Verdict ({STRATEGY_VERSION}): {verdict(current)} ({reason})"]
+    return lines
+
+
+@app.command(name="score")
+def score_strategy():
+    """
+    Scores every saved portfolio against BTC at a fixed 7-day horizon (Binance
+    daily klines) and prints n, mean excess return, beat rate and date range per
+    strategy version, then a verdict for the current version.
+    """
+    if get_sync_client() is None:
+        typer.echo("Scoring needs Binance daily klines, and Binance is unavailable.", err=True)
+        raise typer.Exit(code=1)
+    try:
+        scores = score_history(load_history(), get_daily_closes, time.time())
+    except PriceFetchError as e:
+        typer.echo(f"Scoring failed: {e}.", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo("\n".join(format_scores(scores)))
+
+
 @app.command(name="serve")
 def serve_api(
     host: str = typer.Option("127.0.0.1", help="Host to bind the server to"),
