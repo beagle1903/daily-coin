@@ -170,6 +170,22 @@ def test_score_command_fails_without_binance():
     assert "Binance is unavailable" in outcome.output
 
 
+def test_score_command_fails_when_a_kline_fetch_fails():
+    history, closes = build([(0.05, 0.01)])
+
+    def fetch(symbol, start_ms, end_ms):
+        return None if symbol == "BTCUSDT" else fetcher(closes)(symbol, start_ms, end_ms)
+
+    with patch("main.get_sync_client", return_value=object()), \
+         patch("main.load_history", return_value=history), \
+         patch("main.get_daily_closes", fetch), \
+         patch("main.time.time", return_value=NOW):
+        outcome = runner.invoke(app, ["score"])
+    assert outcome.exit_code == 1
+    assert "daily klines could not be fetched for BTCUSDT" in outcome.output
+    assert "Verdict" not in outcome.output
+
+
 def test_get_daily_closes_skips_the_open_candle():
     client = MagicMock()
     now_ms = 2_000_000_000_000

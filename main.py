@@ -32,7 +32,7 @@ from llm_client import LLMError
 from llm_selection import validate_options
 from logic import ConstraintError, portfolio_return
 from portfolio_service import generate_portfolio
-from scoring import score_history, verdict
+from scoring import PriceFetchError, score_history, verdict
 from settings import load_settings, normalize_symbols
 
 logging.basicConfig(level=logging.WARNING)
@@ -507,7 +507,11 @@ def score_strategy():
     if get_sync_client() is None:
         typer.echo("Scoring needs Binance daily klines, and Binance is unavailable.", err=True)
         raise typer.Exit(code=1)
-    scores = score_history(load_history(), get_daily_closes, time.time())
+    try:
+        scores = score_history(load_history(), get_daily_closes, time.time())
+    except PriceFetchError as e:
+        typer.echo(f"Scoring failed: {e}.", err=True)
+        raise typer.Exit(code=1) from None
     typer.echo("\n".join(format_scores(scores)))
 
 

@@ -20,8 +20,13 @@ from constants import (
 
 DAY_SECONDS = 24 * 60 * 60
 
-# fetch(symbol, start_ms, end_ms) -> {day open time in ms: close} or None
+# fetch(symbol, start_ms, end_ms) -> {day open time in ms: close}, or None when the
+# request failed (a symbol with no candles in the range returns an empty dict)
 DailyClosesFetcher = Callable[[str, int, int], Optional[Dict[int, float]]]
+
+
+class PriceFetchError(RuntimeError):
+    """Daily klines could not be fetched, so the score would be incomplete."""
 
 
 @dataclass
@@ -87,10 +92,16 @@ def _fetch_closes(records: List[Dict[str, Any]], fetch: DailyClosesFetcher) -> D
             needed.setdefault(coin, []).append(exit_day)
         if not record.get("entry_prices", {}).get(BENCHMARK_SYMBOL):
             needed[BENCHMARK_SYMBOL].append(_day_ms(record["timestamp"]))
-    closes = {}
+    closes, failed = {}, []
     for symbol in sorted(needed):
         days = needed[symbol]
-        closes[symbol] = fetch(symbol, min(days), max(days) + DAY_SECONDS * 1000 - 1) or {}
+        result = fetch(symbol, min(days), max(days) + DAY_SECONDS * 1000 - 1)
+        if result is None:
+            failed.append(symbol)
+        else:
+            closes[symbol] = result
+    if failed:
+        raise PriceFetchError(f"daily klines could not be fetched for {', '.join(failed)}")
     return closes
 
 
@@ -133,7 +144,11 @@ def _one_per_hour(returns: List[tuple]) -> List[tuple]:
 def score_history(
     history: List[Dict[str, Any]], fetch: DailyClosesFetcher, now: float
 ) -> List[VersionScore]:
-    """One VersionScore per strategy version, the current version last."""
+    """
+    One VersionScore per strategy version, the current version last.
+
+    :raises PriceFetchError: when any symbol's daily klines could not be fetched.
+    """
     records = [r for r in history if r.get("portfolio") and r.get("timestamp")]
     ready = [r for r in records if not is_pending(r, now)]
     closes = _fetch_closes(ready, fetch) if ready else {}
