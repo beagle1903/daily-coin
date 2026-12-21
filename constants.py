@@ -67,8 +67,11 @@ PORTFOLIO_GENERATE_RATE_LIMIT = "10/minute"
 MIN_EVALUATION_AGE_SECONDS = 3600  # 1 hour
 # Evaluated portfolios are compared with holding this coin over the same interval
 BENCHMARK_SYMBOL = "BTCUSDT"
-# Saved portfolios older than this are dropped from history.json.
-HISTORY_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
+# Saved portfolios older than this are dropped from history.json. It is longer than
+# the learning window so `main.py score` can reach SCORE_MIN_RUNS with one run a day (#92).
+HISTORY_TTL_SECONDS = 90 * 24 * 60 * 60  # 90 days
+# Only evaluated records saved within this window feed the history adjustment.
+LEARNING_WINDOW_SECONDS = 30 * 24 * 60 * 60  # 30 days
 
 # Strategy scoring (#86). New history records carry STRATEGY_VERSION; records saved
 # before the tag existed count as UNVERSIONED_STRATEGY. Bump the version whenever the

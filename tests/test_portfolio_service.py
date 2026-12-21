@@ -60,6 +60,44 @@ def test_generate_portfolio_attaches_explanation():
         assert explanation["bucket_rank"] >= 1
 
 
+def test_records_past_the_learning_window_do_not_change_scores():
+    # #92: history is kept for 90 days, but only the last 30 days adjust scores
+    import time
+
+    from constants import LEARNING_WINDOW_SECONDS
+
+    market_data = {
+        "BTCUSDT": {"variance": 0.01, "rsi": 50.0, "macd": 0.0, "signal": 0.0},
+        "SOLUSDT": {"variance": 0.10, "rsi": 50.0, "macd": 0.0, "signal": 0.0},
+    }
+
+    def evaluated(age):
+        return {
+            "timestamp": time.time() - age,
+            "portfolio": ["SOLUSDT"],
+            "entry_prices": {"SOLUSDT": 1.0},
+            "evaluated": True,
+            "performance": {"SOLUSDT": 0.03},
+        }
+
+    def sol_adjustment(history):
+        with patch("portfolio_service.load_history", return_value=history), \
+             patch("portfolio_service.get_unevaluated_records", return_value=[]), \
+             patch("portfolio_service.get_tradeable_symbols", return_value=list(market_data)), \
+             patch("portfolio_service.get_latest_news", AsyncMock(return_value=[])), \
+             patch("portfolio_service.fetch_all_market_data", AsyncMock(return_value=market_data)), \
+             patch("portfolio_service.get_current_prices", return_value={s: 1.0 for s in market_data}), \
+             patch("portfolio_service.record_run"):
+            result = asyncio.run(
+                generate_portfolio(stable_count=1, volatile_count=1, variance_percentile=50.0)
+            )
+        sol = next(p for p in result["portfolio"] if p["coin"] == "SOLUSDT")
+        return sol["explanation"]["history_adjustment"]
+
+    assert sol_adjustment([evaluated(LEARNING_WINDOW_SECONDS - 3600)]) == pytest.approx(3.0)
+    assert sol_adjustment([evaluated(LEARNING_WINDOW_SECONDS + 3600)]) == 0.0
+
+
 def _use_history_file(monkeypatch, path, records):
     import json
 

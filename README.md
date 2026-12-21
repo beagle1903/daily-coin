@@ -5,7 +5,7 @@ A Python CLI and web dashboard that generate a cryptocurrency portfolio of 9 coi
 ## Features
 - **Heuristic Feedback Loop**: Learns from previous portfolio performance. Coins that gain value are rewarded; coins that lose value are penalized in future selections.
 - **News Sentiment Analysis**: Pulls the latest crypto headlines via RSS, processes them using VADER NLP, and dynamically bumps or drops a coin's heuristic score based on bullish/bearish news.
-- **State Rotation**: Automatically maintains a 30-day TTL history of past portfolios.
+- **State Rotation**: Keeps 90 days of past portfolios (enough for the 7-day strategy score to reach a verdict); only the last 30 days feed the learning loop.
 - **Web dashboard**: FastAPI backend plus a Vite + React UI in `frontend/`.
 
 ## Screenshots
@@ -105,7 +105,7 @@ With Docker Compose, schedule `docker compose run --rm workspace python main.py 
 A run less than an hour after the previous one cannot evaluate it yet (see `MIN_EVALUATION_AGE_SECONDS`), so keep runs at least an hour apart; once a day is the intended rhythm.
 
 ### Strategy score
-`python main.py score` scores each saved portfolio against holding BTC at a fixed 7-day horizon: the close of the UTC day that contains the save time + 7 days, from Binance daily klines, whenever you run it. Coins use their saved entry price; BTC uses its saved price, or for older records without one, the close of the entry day. It prints one row per strategy version (`n`, mean excess return vs BTC, share of runs that beat BTC, date range, records still inside their 7 days, records with no price) and a verdict for the current version: `insufficient_data` below 30 scored runs, `pass` when the mean excess is above 0 and at least 50% of runs beat BTC, otherwise `flag`. Runs within the same hour count as one. New records carry `strategy_version` (`v1`); older ones count as `unversioned`. It reads `history.json` and writes nothing; it needs Binance (exit 1 when Binance is unavailable or `OFFLINE_MOCK=true`).
+`python main.py score` scores each saved portfolio against holding BTC at a fixed 7-day horizon: the close of the UTC day that contains the save time + 7 days, from Binance daily klines, whenever you run it. Coins use their saved entry price; BTC uses its saved price, or for older records without one, the close of the entry day. It prints one row per strategy version (`n`, mean excess return vs BTC, share of runs that beat BTC, date range, records still inside their 7 days, records with no price) and a verdict for the current version: `insufficient_data` below 30 scored runs, `pass` when the mean excess is above 0 and at least 50% of runs beat BTC, otherwise `flag`. Runs within the same hour count as one. History keeps 90 days, so with one run a day about 80 records can be scored at a time. New records carry `strategy_version` (`v1`); older ones count as `unversioned`. It reads `history.json` and writes nothing; it needs Binance (exit 1 when Binance is unavailable or `OFFLINE_MOCK=true`).
 
 ## LLM selection mode (opt-in)
 By default the app picks coins itself (`quant` mode). In `llm` mode a language model picks them instead, from a shortlist the scorer built: the top 3 x count priced coins of each bucket plus that run's quant picks. The model picks coins only, no weights, and every answer is checked in code (shortlisted ids, no repeats, exact count per bucket). One retry, then the run fails; it never falls back to the quant picks.
