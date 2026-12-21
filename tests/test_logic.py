@@ -397,3 +397,13 @@ def test_format_pick_explanation_formats_from_constants(monkeypatch):
     assert "RSI 24.0 is oversold; +3.0." in text
     assert "MACD is above its signal (+1.5)." in text
     assert "clamped to the 40.0 score limit." in text
+
+
+def test_learning_records_keeps_only_the_learning_window():
+    from constants import LEARNING_WINDOW_SECONDS
+    from logic import learning_records
+
+    now = 10_000_000.0
+    inside = {"timestamp": now - LEARNING_WINDOW_SECONDS}
+    outside = {"timestamp": now - LEARNING_WINDOW_SECONDS - 1}
+    assert learning_records([outside, inside, {}], now) == [inside]
