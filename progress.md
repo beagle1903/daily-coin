@@ -28,7 +28,7 @@
 See GitHub Issues. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: empty (email delivery for the digest is a possible follow-up). Icebox: #13 (see AGENTS.md).
 
 ## Last session
-#89 on branch `issue-89-midas-coin-list`: refreshed `midas_coins.json` from the Midas live crypto table (80 added, 9 removed or renamed: RONIN→RON, MANTRA→OM, AI16Z→ELIZAOS) and described the allowlist in `docs/architecture.md`.
+#89 on branch `issue-89-midas-coin-list`: refreshed `midas_coins.json` from the Midas live crypto table (80 added, 9 removed or renamed: RONIN→RON, MANTRA→OM, AI16Z→ELIZAOS; RONIN and MANTRA kept as Binance aliases) and described the allowlist in `docs/architecture.md`.
 
 #23 on branch `issue-23-daily-digest`: `digest` command and `format_digest` in `main.py`, tests in `tests/test_digest.py`, README "Daily digest" with Task Scheduler/cron/Compose samples, `digest.log` gitignored.
 
