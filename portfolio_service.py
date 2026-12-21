@@ -3,6 +3,7 @@ Shared portfolio generation service used by both CLI (main.py) and API (server.p
 """
 import asyncio
 import dataclasses
+import time
 import weakref
 
 from binance_client import (
@@ -31,6 +32,7 @@ from logic import (
     evaluate_performance,
     format_pick_explanation,
     last_portfolio_winners,
+    learning_records,
     load_coin_scores,
     pick_portfolio,
     theme_cap_allows,
@@ -281,7 +283,9 @@ async def _generate_portfolio(
 
     universe = available_stable + available_volatile
 
-    scores, breakdowns = load_coin_scores(universe, history, impacts, market_data)
+    scores, breakdowns = load_coin_scores(
+        universe, learning_records(history, time.time()), impacts, market_data
+    )
 
     # 5. Pick portfolio (raises ConstraintError if the constraints cannot be met)
     try:

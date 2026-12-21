@@ -24,6 +24,22 @@ def test_clean_old_history_in_memory():
     assert len(new_history) == 1
     assert new_history[0]["portfolio"] == ["ETHUSDT"]
 
+def test_history_outlives_score_horizon_and_learning_window():
+    # #92: enough daily runs must stay in history to reach the score verdict,
+    # and history must be longer than the window the learning loop uses.
+    from constants import (
+        HISTORY_TTL_SECONDS,
+        LEARNING_WINDOW_SECONDS,
+        SCORE_HORIZON_SECONDS,
+        SCORE_MIN_RUNS,
+    )
+
+    day = 24 * 60 * 60
+    scorable_daily_runs = (HISTORY_TTL_SECONDS - SCORE_HORIZON_SECONDS - day) // day
+    assert scorable_daily_runs >= SCORE_MIN_RUNS
+    assert _default_repo.ttl_seconds == HISTORY_TTL_SECONDS > LEARNING_WINDOW_SECONDS
+
+
 def test_save_and_load_history(tmp_path, monkeypatch):
     test_file = str(tmp_path / "test_history.json")
     monkeypatch.setattr(_default_repo, "file_path", test_file)

@@ -9,6 +9,7 @@ from constants import (
     DEFAULT_VOLATILE_COUNT,
     HOLD_WINNER_MIN_RETURN,
     INITIAL_SCORE,
+    LEARNING_WINDOW_SECONDS,
     MACD_ADJUSTMENT,
     MAX_PER_RECORD_ADJUSTMENT,
     QUOTE_ASSET,
@@ -19,6 +20,15 @@ from constants import (
     SCORE_CEILING,
     SCORE_FLOOR,
 )
+
+
+def learning_records(history, now, window_seconds=LEARNING_WINDOW_SECONDS):
+    """
+    Records saved within ``window_seconds`` of ``now``: the ones the history
+    adjustment learns from. History is kept longer (HISTORY_TTL_SECONDS) for the
+    7-day strategy score, and that must not change the picks (#92).
+    """
+    return [record for record in history if now - record.get("timestamp", 0) <= window_seconds]
 
 
 def load_coin_scores(universe, history, sentiment_impacts=None, technical_indicators=None):
