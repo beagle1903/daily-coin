@@ -22,6 +22,7 @@ from constants import (
     MOCK_CIRCUIT_BREAKER_SECONDS,
     RSI_NEUTRAL,
     RSI_PERIOD,
+    SCORE_KLINE_INTERVAL,
     SEMAPHORE_LIMIT,
     STABLECOIN_EXCLUDED_BASES,
     SYMBOLS_CACHE_TTL,
@@ -172,6 +173,26 @@ def get_current_prices(symbols):
 
     _note_mock_served()
     return _get_mock_prices(symbols)
+
+def get_daily_closes(symbol, start_ms, end_ms):
+    """
+    Close of each daily candle (keyed by its UTC open time in ms) from ``start_ms``
+    to ``end_ms``, for the 7-day score (#86). None when Binance is unavailable or
+    the request fails; the candle of the current day is not closed and is left out.
+    """
+    client = get_sync_client()
+    if client is None:
+        return None
+    try:
+        klines = client.get_klines(
+            symbol=symbol, interval=SCORE_KLINE_INTERVAL,
+            startTime=int(start_ms), endTime=int(end_ms), limit=1000,
+        )
+    except Exception as e:
+        logging.warning("Binance daily klines failed for %s (%s: %s)", symbol, type(e).__name__, e)
+        return None
+    now_ms = _time.time() * 1000
+    return {int(k[0]): float(k[4]) for k in klines if int(k[6]) < now_ms}
 
 def calculate_rsi(closes, period=RSI_PERIOD):
     if len(closes) < period + 1:
