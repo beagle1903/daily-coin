@@ -118,7 +118,8 @@ def get_tradeable_symbols(limit=TRADEABLE_UNIVERSE_SIZE):
         client = get_sync_client()
         if client is not None:
             try:
-                tickers = client.get_ticker()
+                # Suspended pairs keep their last price and volume in the ticker (#96)
+                tickers = client.get_ticker(symbolStatus="TRADING")
                 usdt_pairs = [
                     t for t in tickers 
                     if t['symbol'].endswith('USDT') and t['symbol'][:-4] not in STABLECOIN_EXCLUDED_BASES

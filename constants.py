@@ -76,7 +76,8 @@ LEARNING_WINDOW_SECONDS = 30 * 24 * 60 * 60  # 30 days
 # Strategy scoring (#86). New history records carry STRATEGY_VERSION; records saved
 # before the tag existed count as UNVERSIONED_STRATEGY. Bump the version whenever the
 # picker changes, so `main.py score` judges each strategy on its own runs.
-STRATEGY_VERSION = "v1"
+# v2: suspended pairs are left out of the universe (#96).
+STRATEGY_VERSION = "v2"
 UNVERSIONED_STRATEGY = "unversioned"
 # Each portfolio is scored at a fixed horizon from daily klines: the close of the
 # UTC day that contains timestamp + SCORE_HORIZON_SECONDS.

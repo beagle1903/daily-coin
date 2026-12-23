@@ -22,15 +22,11 @@
 - Hold winners (#22): opt-in `hold_winners` setting, CLI `--hold-winners/--no-hold-winners`, dashboard checkbox and "Held" tag, `/run-cli hold|fresh` (ADR 010). Not yet tried on a live Binance run.
 - Daily digest (#23): `main.py digest` for cron/Task Scheduler, plain-text one-pager, exit 0/1, sample schedules in the README (ADR 011). Checked offline (mock run exits 1); a live run was not tried.
 - Midas allowlist (#89): `midas_coins.json` matches the 358 coins on https://www.getmidas.com/canli-kripto/ as of 2026-12-21; it is copied by hand, so recheck it now and then.
-- Strategy score (#86): `main.py score` scores each record at a fixed 7 days vs BTC (daily klines, BTC backfilled), per `strategy_version` (`v1`, old records `unversioned`), with the fixed verdict bar (ADR 012). Checked offline only (Binance was blocked in the session); a live run on the real history was not tried. #92 raised the history TTL to 90 days so n = 30 is reachable.
+- Strategy score (#86): `main.py score` scores each record at a fixed 7 days vs BTC (daily klines, BTC backfilled), per `strategy_version` (now `v2`, old records `unversioned`), with the fixed verdict bar (ADR 012). Checked offline only (Binance was blocked in the session); a live run on the real history was not tried. #92 raised the history TTL to 90 days so n = 30 is reachable.
 - Coverage gate (#77): CI runs `pytest --cov` and fails below `fail_under` (95) in `pyproject.toml`; measured 96% on app modules (tests excluded). Raise the threshold as coverage grows. Frontend has no tests, so no frontend coverage.
 
 ## Open work
 See GitHub Issues. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: empty (email delivery for the digest is a possible follow-up). Icebox: #13 (see AGENTS.md).
 
 ## Last session
-#92 on branch `claude/jolly-archimedes-h0u60a` (stacked on `issue-86-seven-day-score`, PR #91): `HISTORY_TTL_SECONDS` 30 -> 90 days, new `LEARNING_WINDOW_SECONDS` (30 days) via `logic.learning_records` in `portfolio_service`, so picks are unchanged. Tests in `test_history.py`, `test_logic.py`, `test_portfolio_service.py`; ADR 013.
-
-#86 on branch `issue-86-seven-day-score`: `scoring.py`, `binance_client.get_daily_closes`, `strategy_version` on new records, `score` command and `format_scores` in `main.py`, tests in `tests/test_scoring.py`, README "Strategy score", ADR 012.
-
-#89 on branch `issue-89-midas-coin-list`: refreshed `midas_coins.json` from the Midas live crypto table (80 added, 9 removed or renamed: RONIN→RON, MANTRA→OM, AI16Z→ELIZAOS; RONIN and MANTRA kept as Binance aliases) and described the allowlist in `docs/architecture.md`.
+#96 on branch `issue-96-skip-suspended-pairs`: `get_tradeable_symbols` asks Binance for `TRADING` pairs only, so suspended ones (OMNI, PNUT, EOS) can no longer be picked. `STRATEGY_VERSION` is now `v2`. Old records that hold suspended coins are unchanged.

@@ -5,6 +5,7 @@ import pytest
 from typer.testing import CliRunner
 
 import binance_client
+from constants import STRATEGY_VERSION
 from history import _new_record
 from main import app, format_scores
 from scoring import DAY_SECONDS, is_pending, score_history, verdict
@@ -19,7 +20,7 @@ def _day_ms(ts):
     return int(ts // DAY_SECONDS * DAY_SECONDS) * 1000
 
 
-def build(runs, version="v1", start_day=0):
+def build(runs, version=STRATEGY_VERSION, start_day=0):
     """
     ``runs`` is a list of (portfolio_return, btc_return). Run i is saved at noon of
     day start_day + i with coin C<i>; returns history and the daily closes.
@@ -67,17 +68,17 @@ def test_insufficient_data_with_backfill_pending_and_same_hour():
     closes["BTCUSDT"][_day_ms(old_ts + 7 * DAY_SECONDS)] = 42_000.0
     # Saved 3 days before NOW: its 7-day close is still in the future
     pending = {"timestamp": NOW - 3 * DAY_SECONDS, "portfolio": ["C0USDT"],
-               "entry_prices": {"C0USDT": 1.0}, "strategy_version": "v1"}
+               "entry_prices": {"C0USDT": 1.0}, "strategy_version": STRATEGY_VERSION}
     calls = []
     scores = score_history(history + [duplicate, old, pending], fetcher(closes, calls), NOW)
 
-    assert [s.version for s in scores] == ["unversioned", "v1"]  # current version last
-    v1, unversioned = by_version(scores)["v1"], by_version(scores)["unversioned"]
-    assert v1.n == 3 and v1.pending == 1
-    assert v1.mean_excess == pytest.approx((0.04 - 0.03 + 0.03) / 3)
-    assert v1.beat_rate == pytest.approx(2 / 3)
-    assert v1.first == history[0]["timestamp"] and v1.last == history[2]["timestamp"]
-    assert verdict(v1) == "insufficient_data"
+    assert [s.version for s in scores] == ["unversioned", STRATEGY_VERSION]  # current version last
+    current, unversioned = by_version(scores)[STRATEGY_VERSION], by_version(scores)["unversioned"]
+    assert current.n == 3 and current.pending == 1
+    assert current.mean_excess == pytest.approx((0.04 - 0.03 + 0.03) / 3)
+    assert current.beat_rate == pytest.approx(2 / 3)
+    assert current.first == history[0]["timestamp"] and current.last == history[2]["timestamp"]
+    assert verdict(current) == "insufficient_data"
     assert unversioned.n == 1
     assert unversioned.mean_excess == pytest.approx(0.10 - 0.05)
     assert sorted(calls) == sorted(set(calls))  # one request per symbol
@@ -85,11 +86,11 @@ def test_insufficient_data_with_backfill_pending_and_same_hour():
 
 def test_pass_needs_positive_mean_and_half_the_runs():
     history, closes = build([(0.05, 0.01)] * 20 + [(0.0, 0.02)] * 10)
-    v1 = by_version(score_history(history, fetcher(closes), NOW))["v1"]
-    assert v1.n == 30
-    assert v1.mean_excess == pytest.approx(0.02)
-    assert v1.beat_rate == pytest.approx(2 / 3)
-    assert verdict(v1) == "pass"
+    current = by_version(score_history(history, fetcher(closes), NOW))[STRATEGY_VERSION]
+    assert current.n == 30
+    assert current.mean_excess == pytest.approx(0.02)
+    assert current.beat_rate == pytest.approx(2 / 3)
+    assert verdict(current) == "pass"
 
 
 @pytest.mark.parametrize("runs, mean_excess, beat_rate", [
@@ -98,22 +99,22 @@ def test_pass_needs_positive_mean_and_half_the_runs():
 ])
 def test_flag(runs, mean_excess, beat_rate):
     history, closes = build(runs)
-    v1 = by_version(score_history(history, fetcher(closes), NOW))["v1"]
-    assert v1.n == 30
-    assert v1.mean_excess == pytest.approx(mean_excess)
-    assert v1.beat_rate == pytest.approx(beat_rate)
-    assert verdict(v1) == "flag"
+    current = by_version(score_history(history, fetcher(closes), NOW))[STRATEGY_VERSION]
+    assert current.n == 30
+    assert current.mean_excess == pytest.approx(mean_excess)
+    assert current.beat_rate == pytest.approx(beat_rate)
+    assert verdict(current) == "flag"
 
 
 def test_record_without_prices_is_unscorable_and_empty_history_is_insufficient():
     history, closes = build([(0.05, 0.01)])
     del closes["BTCUSDT"]
-    v1 = by_version(score_history(history, fetcher(closes), NOW))["v1"]
-    assert v1.n == 0 and v1.unscorable == 1
-    assert v1.mean_excess is None and v1.beat_rate is None and v1.first is None
+    current = by_version(score_history(history, fetcher(closes), NOW))[STRATEGY_VERSION]
+    assert current.n == 0 and current.unscorable == 1
+    assert current.mean_excess is None and current.beat_rate is None and current.first is None
 
     scores = score_history([], fetcher({}), NOW)
-    assert [s.version for s in scores] == ["v1"]
+    assert [s.version for s in scores] == [STRATEGY_VERSION]
     assert verdict(scores[0]) == "insufficient_data"
 
 
@@ -125,7 +126,7 @@ def test_pending_until_the_exit_day_closes():
 
 
 def test_new_records_carry_the_strategy_version():
-    assert _new_record(["BTCUSDT"], {}, None)["strategy_version"] == "v1"
+    assert _new_record(["BTCUSDT"], {}, None)["strategy_version"] == STRATEGY_VERSION
 
 
 def test_format_scores_rows_and_verdict():
@@ -134,16 +135,16 @@ def test_format_scores_rows_and_verdict():
     closes["C40USDT"] = old_closes["C40USDT"]
     closes["BTCUSDT"].update(old_closes["BTCUSDT"])
     lines = format_scores(score_history(history + old, fetcher(closes), NOW))
-    rows = [line for line in lines if line.startswith(("v1 ", "unversioned "))]
+    rows = [line for line in lines if line.startswith((f"{STRATEGY_VERSION} ", "unversioned "))]
     assert rows[0].split()[:4] == ["unversioned", "1", "-1.00%", "0%"]
-    assert rows[1].split()[:4] == ["v1", "30", "+2.00%", "67%"]
+    assert rows[1].split()[:4] == [STRATEGY_VERSION, "30", "+2.00%", "67%"]
     assert rows[1].endswith("pass")
-    assert lines[-1].startswith("Verdict (v1): pass")
+    assert lines[-1].startswith(f"Verdict ({STRATEGY_VERSION}): pass")
 
 
 def test_format_scores_insufficient_reason():
     lines = format_scores(score_history([], fetcher({}), NOW))
-    assert lines[-1] == "Verdict (v1): insufficient_data (n=0 < 30 seven-day scores)"
+    assert lines[-1] == f"Verdict ({STRATEGY_VERSION}): insufficient_data (n=0 < 30 seven-day scores)"
     assert "flag" in format_scores(score_history(*_flag_args()))[-1]
 
 
@@ -160,7 +161,7 @@ def test_score_command_prints_table():
          patch("main.time.time", return_value=NOW):
         outcome = runner.invoke(app, ["score"])
     assert outcome.exit_code == 0
-    assert "Verdict (v1): insufficient_data (n=1 < 30" in outcome.output
+    assert f"Verdict ({STRATEGY_VERSION}): insufficient_data (n=1 < 30" in outcome.output
 
 
 def test_score_command_fails_without_binance():
