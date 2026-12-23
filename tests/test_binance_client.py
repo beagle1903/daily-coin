@@ -101,12 +101,16 @@ def test_fetch_all_market_data_real_api_mocked():
 
 def _fake_ticker_client():
     class FakeClient:
-        def get_ticker(self):
-            return [
+        def get_ticker(self, symbolStatus=None):
+            tickers = [
                 {"symbol": "BTCUSDT", "quoteVolume": "300"},
                 {"symbol": "ETHUSDT", "quoteVolume": "200"},
                 {"symbol": "SOLUSDT", "quoteVolume": "100"},
             ]
+            # Like Binance: suspended pairs are listed unless a status is asked for
+            if symbolStatus != "TRADING":
+                tickers.append({"symbol": "OMNIUSDT", "quoteVolume": "400"})
+            return tickers
 
     return FakeClient()
 
@@ -127,6 +131,16 @@ def test_mock_symbols_are_not_cached_after_recovery():
         assert mock_symbols == ["BTCUSDT", "ETHUSDT", "BNBUSDT"]
         assert real_symbols == ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
         assert binance_client._cache["tradeable_symbols_3"][0] == real_symbols
+
+
+def test_suspended_pairs_are_left_out_of_the_universe():
+    import binance_client
+
+    with patch.dict(binance_client._cache, {}, clear=True), \
+         patch("binance_client._is_mock_mode_active", return_value=False), \
+         patch("binance_client.get_sync_client", return_value=_fake_ticker_client()), \
+         patch("binance_client.load_midas_allowlist", return_value={"BTC", "ETH", "OMNI"}):
+        assert get_tradeable_symbols(limit=3) == ["BTCUSDT", "ETHUSDT"]
 
 
 def test_mock_market_data_is_not_cached():
