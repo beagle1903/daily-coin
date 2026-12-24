@@ -29,8 +29,8 @@
 See GitHub Issues. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: empty (email delivery for the digest is a possible follow-up). Icebox: #13 (see AGENTS.md).
 
 ## Last session
+#102 on branch `issue-102-run-cli-both-score`: `/run-cli both` runs quant then LLM (always `--no-hold-winners`) and compares them; `/run-cli score` shows only the score. Skill and docs only. The full `both` flow was not run live (paid LLM call).
+
 #98 on branch `issue-98-score-per-mode`: `main.py score` prints a row per version and selection mode and a verdict per mode for the current version; the one-hour rule applies inside each group. The picker is unchanged, so `STRATEGY_VERSION` stays `v3`.
 
 #99 on branch `issue-99-price-headline-sentiment`: `VADER_CRYPTO_LEXICON` knows price moves and treats "hand" as neutral, so "XRP falls 19%... upper hand" is Bearish, not Bullish. `STRATEGY_VERSION` is now `v3`.
-
-#96 on branch `issue-96-skip-suspended-pairs`: `get_tradeable_symbols` asks Binance for `TRADING` pairs only, so suspended ones (OMNI, PNUT, EOS) can no longer be picked. `STRATEGY_VERSION` went to `v2`. Old records that hold suspended coins are unchanged.
