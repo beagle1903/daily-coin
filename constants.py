@@ -77,7 +77,8 @@ LEARNING_WINDOW_SECONDS = 30 * 24 * 60 * 60  # 30 days
 # before the tag existed count as UNVERSIONED_STRATEGY. Bump the version whenever the
 # picker changes, so `main.py score` judges each strategy on its own runs.
 # v2: suspended pairs are left out of the universe (#96).
-STRATEGY_VERSION = "v2"
+# v3: news sentiment knows price words such as "falls" (#99).
+STRATEGY_VERSION = "v3"
 UNVERSIONED_STRATEGY = "unversioned"
 # Each portfolio is scored at a fixed horizon from daily klines: the close of the
 # UTC day that contains timestamp + SCORE_HORIZON_SECONDS.
@@ -110,7 +111,25 @@ VADER_CRYPTO_LEXICON = {
     "rug": -3.0,
     "hack": -2.5,
     "scam": -3.0,
-    "rekt": -2.5
+    "rekt": -2.5,
+    # "the upper hand" is not good news for the coin; VADER rates "hand" +2.2 (#99)
+    "hand": 0.0,
+    # Price moves, which VADER mostly does not know (#99)
+    **dict.fromkeys(
+        "fall falls fell falling drop drops dropped dropping slip slips slipped slipping "
+        "slide slides slid sliding sink sinks sank sinking slump slumps slumped "
+        "tumble tumbles tumbled".split(),
+        -1.5,
+    ),
+    **dict.fromkeys(
+        "plunge plunges plunged plunging crash crashes crashed crashing".split(), -2.5
+    ),
+    **dict.fromkeys(
+        "rise rises rose rising jump jumps jumped jumping climb climbs climbed climbing "
+        "rally rallies rallied rallying".split(),
+        1.5,
+    ),
+    **dict.fromkeys("surge surges surged surging soar soars soared soaring".split(), 2.0),
 }
 
 # LLM selection mode (opt-in; the default mode is "quant")

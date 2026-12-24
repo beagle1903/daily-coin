@@ -2,6 +2,8 @@ import asyncio
 import time
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from news import (
     analyze_news_impact,
     build_ticker_map,
@@ -98,18 +100,29 @@ def test_analyze_news_impact_bullish():
     impacts = analyze_news_impact(articles)
     # "bitcoin" matches BTCUSDT in KEYWORD_MAP
     btc_impacts = [i for i in impacts if i["coin"] == "BTCUSDT"]
-    if btc_impacts:
-        assert btc_impacts[0]["sentiment"] == "Bullish"
-        assert btc_impacts[0]["adjustment"] > 0
+    assert btc_impacts[0]["sentiment"] == "Bullish"
+    assert btc_impacts[0]["adjustment"] > 0
 
 
 def test_analyze_news_impact_bearish():
     articles = [{"title": "Bitcoin crashes as market sells off"}]
     impacts = analyze_news_impact(articles)
     btc_impacts = [i for i in impacts if i["coin"] == "BTCUSDT"]
-    if btc_impacts:
-        assert btc_impacts[0]["sentiment"] == "Bearish"
-        assert btc_impacts[0]["adjustment"] < 0
+    assert btc_impacts[0]["sentiment"] == "Bearish"
+    assert btc_impacts[0]["adjustment"] < 0
+
+
+@pytest.mark.parametrize("headline, coin, sentiment", [
+    ("XRP falls 19% in a month as sellers keep the upper hand on Binance", "XRPUSDT", "Bearish"),
+    ("Bitcoin falls toward $45K as Iran vows to break US naval blockade", "BTCUSDT", "Bearish"),
+    ("Live updates: Bitcoin slips back to $47,000 as inflation data points to more rate hikes", "BTCUSDT", "Bearish"),
+    ("Solana plunges to a six-month low", "SOLUSDT", "Bearish"),
+    ("Ethereum surges past $3,000", "ETHUSDT", "Bullish"),
+    ("Cardano climbs for a third day", "ADAUSDT", "Bullish"),
+])
+def test_price_move_headlines_get_the_right_direction(headline, coin, sentiment):
+    impacts = analyze_news_impact([{"title": headline}], ["XRPUSDT"])
+    assert [(i["coin"], i["sentiment"]) for i in impacts] == [(coin, sentiment)]
 
 
 def test_analyze_news_impact_no_keywords():
