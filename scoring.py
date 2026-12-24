@@ -14,6 +14,7 @@ from constants import (
     SCORE_MIN_BEAT_RATE,
     SCORE_MIN_RUNS,
     SCORE_SAME_RUN_SECONDS,
+    SELECTION_MODES,
     STRATEGY_VERSION,
     UNVERSIONED_STRATEGY,
 )
@@ -32,6 +33,7 @@ class PriceFetchError(RuntimeError):
 @dataclass
 class VersionScore:
     version: str
+    mode: str  # one of SELECTION_MODES
     returns: List[tuple]  # (timestamp, portfolio_return, btc_return), one per run
     pending: int = 0
     unscorable: int = 0
@@ -70,6 +72,11 @@ def verdict(score: VersionScore) -> str:
 
 def version_of(record: Dict[str, Any]) -> str:
     return record.get("strategy_version") or UNVERSIONED_STRATEGY
+
+
+def mode_of(record: Dict[str, Any]) -> str:
+    """Only LLM runs save a ``selection``; every other record is a quant run."""
+    return (record.get("selection") or {}).get("mode") or "quant"
 
 
 def _day_ms(timestamp: float) -> int:
@@ -145,7 +152,8 @@ def score_history(
     history: List[Dict[str, Any]], fetch: DailyClosesFetcher, now: float
 ) -> List[VersionScore]:
     """
-    One VersionScore per strategy version, the current version last.
+    One VersionScore per strategy version and selection mode, the current version
+    last. The current version always has a row for every mode, even with no runs.
 
     :raises PriceFetchError: when any symbol's daily klines could not be fetched.
     """
@@ -153,9 +161,10 @@ def score_history(
     ready = [r for r in records if not is_pending(r, now)]
     closes = _fetch_closes(ready, fetch) if ready else {}
 
-    scores: Dict[str, VersionScore] = {}
+    scores = {(STRATEGY_VERSION, mode): VersionScore(STRATEGY_VERSION, mode, []) for mode in SELECTION_MODES}
     for record in records:
-        score = scores.setdefault(version_of(record), VersionScore(version_of(record), []))
+        key = (version_of(record), mode_of(record))
+        score = scores.setdefault(key, VersionScore(*key, []))
         if is_pending(record, now):
             score.pending += 1
             continue
@@ -166,5 +175,7 @@ def score_history(
             score.returns.append((record["timestamp"], *result))
     for score in scores.values():
         score.returns = _one_per_hour(score.returns)
-    scores.setdefault(STRATEGY_VERSION, VersionScore(STRATEGY_VERSION, []))
-    return sorted(scores.values(), key=lambda s: (s.version == STRATEGY_VERSION, s.version))
+    return sorted(
+        scores.values(),
+        key=lambda s: (s.version == STRATEGY_VERSION, s.version, s.mode != "quant"),
+    )
