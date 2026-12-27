@@ -32,6 +32,7 @@ from llm_client import LLMError
 from llm_selection import validate_options
 from logic import ConstraintError, portfolio_return
 from portfolio_service import generate_portfolio
+from replay import replay_history
 from scoring import PriceFetchError, score_history, verdict
 from settings import load_settings, normalize_symbols
 
@@ -517,6 +518,51 @@ def score_strategy():
         typer.echo(f"Scoring failed: {e}.", err=True)
         raise typer.Exit(code=1) from None
     typer.echo("\n".join(format_scores(scores)))
+
+
+def format_replay(scores, failed) -> list[str]:
+    """Plain-text table: one row per horizon and learning rule."""
+    lines = [
+        "Does the history adjustment predict later returns? (rank correlation: 1 perfect, 0 none)",
+        "",
+        f"{'horizon':<8} {'rule':<8} {'runs':>4} {'separate':>8} {'mean corr':>9} {'positive':>8} "
+        f"{'avg coins':>9} {'pending':>7} {'skipped':>7}",
+    ]
+    for s in scores:
+        correlation = "-" if s.mean_correlation is None else f"{s.mean_correlation:+.3f}"
+        positive = "-" if s.positive_rate is None else f"{s.positive_rate * 100:.0f}%"
+        coins = "-" if s.mean_coins is None else f"{s.mean_coins:.0f}"
+        lines.append(
+            f"{s.horizon_seconds // 86400:>2} d     {s.rule:<8} {s.n:>4} {s.independent:>8} {correlation:>9} "
+            f"{positive:>8} {coins:>9} {s.pending:>7} {s.skipped:>7}"
+        )
+    lines += [
+        "",
+        "Runs are not independent samples: their return periods and learning records overlap.",
+        "'separate' is how many runs are left when the return periods may not overlap.",
+    ]
+    if failed:
+        names = ", ".join(coin.replace("USDT", "") for coin in failed)
+        lines.append(f"Left out, no daily klines: {names}")
+    return lines
+
+
+@app.command(name="replay")
+def replay_learning():
+    """
+    Checks whether the history adjustment predicted later returns: rebuilds it for
+    every saved run from what was known then and compares it with the coins' returns
+    after 1 and 7 days (Binance daily klines), next to variant rules. Read-only.
+    """
+    if get_sync_client() is None:
+        typer.echo("The replay needs Binance daily klines, and Binance is unavailable.", err=True)
+        raise typer.Exit(code=1)
+    try:
+        scores, failed = replay_history(load_history(), get_daily_closes, time.time())
+    except PriceFetchError as e:
+        typer.echo(f"Replay failed: {e}.", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo("\n".join(format_replay(scores, failed)))
 
 
 @app.command(name="serve")

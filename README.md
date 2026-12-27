@@ -77,6 +77,9 @@ python main.py digest
 
 # Score every saved portfolio against BTC at a fixed 7 days (see Strategy score)
 python main.py score
+
+# Check whether the learning loop's adjustments predicted later returns (see Learning replay)
+python main.py replay
 ```
 
 Without options, `run` uses the settings saved in `settings.json` (the same ones the dashboard edits). The file is created the first time settings are saved from the dashboard; until then the defaults apply (3 stable, 6 volatile, lowest 33.3% of coins by variance count as stable).
@@ -105,7 +108,12 @@ With Docker Compose, schedule `docker compose run --rm workspace python main.py 
 A run less than an hour after the previous one cannot evaluate it yet (see `MIN_EVALUATION_AGE_SECONDS`), so keep runs at least an hour apart; once a day is the intended rhythm.
 
 ### Strategy score
-`python main.py score` scores each saved portfolio against holding BTC at a fixed 7-day horizon: the close of the UTC day that contains the save time + 7 days, from Binance daily klines, whenever you run it. Coins use their saved entry price; BTC uses its saved price, or for older records without one, the close of the entry day. It prints one row per strategy version and selection mode (`quant` or `llm`; `n`, mean excess return vs BTC, share of runs that beat BTC, date range, records still inside their 7 days, records with no price) and a verdict per mode for the current version: `insufficient_data` below 30 scored runs, `pass` when the mean excess is above 0 and at least 50% of runs beat BTC, otherwise `flag`. Runs of the same version and mode within the same hour count as one, so a quant run and an LLM run in the same hour both count. History keeps 90 days, so with one run a day about 80 records can be scored at a time. New records carry `strategy_version` (`v3`); ones saved before versions existed count as `unversioned`. It reads `history.json` and writes nothing; it needs Binance (exit 1 when Binance is unavailable, `OFFLINE_MOCK=true`, or any daily-kline request fails).
+`python main.py score` scores each saved portfolio against holding BTC at a fixed 7-day horizon: the close of the UTC day that contains the save time + 7 days, from Binance daily klines, whenever you run it. Coins use their saved entry price; BTC uses its saved price, or for older records without one, the close of the entry day. It prints one row per strategy version and selection mode (`quant` or `llm`; `n`, mean excess return vs BTC, share of runs that beat BTC, date range, records still inside their 7 days, records with no price) and a verdict per mode for the current version: `insufficient_data` below 30 scored runs, `pass` when the mean excess is above 0 and at least 50% of runs beat BTC, otherwise `flag`. Runs of the same version and mode within the same hour count as one, so a quant run and an LLM run in the same hour both count. History keeps 90 days, so with one run a day about 80 records can be scored at a time. New records carry `strategy_version` (`STRATEGY_VERSION` in `constants.py`); ones saved before versions existed count as `unversioned`. It reads `history.json` and writes nothing; it needs Binance (exit 1 when Binance is unavailable, `OFFLINE_MOCK=true`, or any daily-kline request fails).
+
+### Learning replay
+`python main.py replay` checks whether the learning loop's history adjustment predicted what coins did next. For every saved run it rebuilds the adjustment from only the records that were already evaluated by then, and compares the ranking of the coins with their returns 1 and 7 days later (Binance daily closes). It prints one row per horizon and learning rule: `current` is the rule the picker uses, `shrunk` is a variant that trusts coins with few samples less. `mean corr` is the average rank correlation (1 = perfect, 0 = no relation, negative = wrong way round). Overlapping runs are not independent samples: `separate` shows how many runs are left when their return periods may not overlap. It reads `history.json`, writes nothing, makes no LLM call and needs Binance (exit 1 without it). A coin whose request fails is left out and named; 5 failures in a row stop the command.
+
+To test another learning rule, add a function to `RULES` in `replay.py`; it is replayed on the same runs.
 
 ## LLM selection mode (opt-in)
 By default the app picks coins itself (`quant` mode). In `llm` mode a language model picks them instead, from a shortlist the scorer built: the top 3 x count priced coins of each bucket plus that run's quant picks. The model picks coins only, no weights, and every answer is checked in code (shortlisted ids, no repeats, exact count per bucket). One retry, then the run fails; it never falls back to the quant picks.

@@ -79,14 +79,14 @@ def mode_of(record: Dict[str, Any]) -> str:
     return (record.get("selection") or {}).get("mode") or "quant"
 
 
-def _day_ms(timestamp: float) -> int:
+def day_ms(timestamp: float) -> int:
     """UTC open time (ms) of the daily candle that contains ``timestamp``."""
     return int(timestamp // DAY_SECONDS * DAY_SECONDS) * 1000
 
 
 def is_pending(record: Dict[str, Any], now: float) -> bool:
     """True until the daily candle holding the 7-day mark has closed."""
-    exit_day = _day_ms(record["timestamp"] + SCORE_HORIZON_SECONDS) / 1000
+    exit_day = day_ms(record["timestamp"] + SCORE_HORIZON_SECONDS) / 1000
     return now < exit_day + DAY_SECONDS
 
 
@@ -94,11 +94,11 @@ def _fetch_closes(records: List[Dict[str, Any]], fetch: DailyClosesFetcher) -> D
     """One request per symbol, covering every day the records need."""
     needed: Dict[str, List[int]] = {}
     for record in records:
-        exit_day = _day_ms(record["timestamp"] + SCORE_HORIZON_SECONDS)
+        exit_day = day_ms(record["timestamp"] + SCORE_HORIZON_SECONDS)
         for coin in set(record.get("portfolio", [])) | {BENCHMARK_SYMBOL}:
             needed.setdefault(coin, []).append(exit_day)
         if not record.get("entry_prices", {}).get(BENCHMARK_SYMBOL):
-            needed[BENCHMARK_SYMBOL].append(_day_ms(record["timestamp"]))
+            needed[BENCHMARK_SYMBOL].append(day_ms(record["timestamp"]))
     closes, failed = {}, []
     for symbol in sorted(needed):
         days = needed[symbol]
@@ -124,7 +124,7 @@ def score_record(record: Dict[str, Any], closes: Dict[str, Dict[int, float]]) ->
     coin lacks a price. Coins use their saved entry price; BTC uses its saved one,
     or, for records saved before #20, the close of the entry day (backfill).
     """
-    exit_day = _day_ms(record["timestamp"] + SCORE_HORIZON_SECONDS)
+    exit_day = day_ms(record["timestamp"] + SCORE_HORIZON_SECONDS)
     entry_prices = record.get("entry_prices", {})
     changes = [
         _change(entry_prices.get(coin), closes.get(coin, {}).get(exit_day))
@@ -132,7 +132,7 @@ def score_record(record: Dict[str, Any], closes: Dict[str, Dict[int, float]]) ->
     ]
     changes = [c for c in changes if c is not None]
     btc = closes.get(BENCHMARK_SYMBOL, {})
-    btc_entry = entry_prices.get(BENCHMARK_SYMBOL) or btc.get(_day_ms(record["timestamp"]))
+    btc_entry = entry_prices.get(BENCHMARK_SYMBOL) or btc.get(day_ms(record["timestamp"]))
     btc_return = _change(btc_entry, btc.get(exit_day))
     if not changes or btc_return is None:
         return None
