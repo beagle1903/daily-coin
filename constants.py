@@ -78,7 +78,8 @@ LEARNING_WINDOW_SECONDS = 30 * 24 * 60 * 60  # 30 days
 # picker changes, so `main.py score` judges each strategy on its own runs.
 # v2: suspended pairs are left out of the universe (#96).
 # v3: news sentiment knows price words such as "falls" (#99).
-STRATEGY_VERSION = "v3"
+# v4: past picks adjust scores by their return relative to BTC, not the raw change (#104).
+STRATEGY_VERSION = "v4"
 UNVERSIONED_STRATEGY = "unversioned"
 # Each portfolio is scored at a fixed horizon from daily klines: the close of the
 # UTC day that contains timestamp + SCORE_HORIZON_SECONDS.

@@ -3,7 +3,7 @@
 A Python CLI and web dashboard that generate a cryptocurrency portfolio of 9 coins by default (6 volatile, 3 stable) and learns from past performance.
 
 ## Features
-- **Heuristic Feedback Loop**: Learns from previous portfolio performance. Coins that gain value are rewarded; coins that lose value are penalized in future selections.
+- **Heuristic Feedback Loop**: Learns from previous portfolio performance. Coins that did better than BTC are rewarded in future selections; coins that did worse are penalized.
 - **News Sentiment Analysis**: Pulls the latest crypto headlines via RSS, processes them using VADER NLP, and dynamically bumps or drops a coin's heuristic score based on bullish/bearish news.
 - **State Rotation**: Keeps 90 days of past portfolios (enough for the 7-day strategy score to reach a verdict); only the last 30 days feed the learning loop.
 - **Web dashboard**: FastAPI backend plus a Vite + React UI in `frontend/`.

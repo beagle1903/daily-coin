@@ -78,6 +78,7 @@ def test_records_past_the_learning_window_do_not_change_scores():
             "entry_prices": {"SOLUSDT": 1.0},
             "evaluated": True,
             "performance": {"SOLUSDT": 0.03},
+            "btc_return": 0.0,
         }
 
     def sol_adjustment(history):
