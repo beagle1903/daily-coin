@@ -31,6 +31,25 @@ def learning_records(history, now, window_seconds=LEARNING_WINDOW_SECONDS):
     return [record for record in history if now - record.get("timestamp", 0) <= window_seconds]
 
 
+def history_samples(universe, history):
+    """
+    Learning samples per coin of ``universe``: each past pick's return minus BTC's
+    over the same interval, in percentage points, capped at MAX_PER_RECORD_ADJUSTMENT.
+    Records without a ``btc_return`` and ``unpriced`` coins are skipped (#104).
+    """
+    samples = {coin: [] for coin in universe}
+    for record in history:
+        btc_return = record.get("btc_return")
+        if record.get("evaluated") and "performance" in record and btc_return is not None:
+            unpriced = record.get("unpriced", ())
+            for coin, p_change in record["performance"].items():
+                if coin in samples and coin not in unpriced:
+                    raw = (p_change - btc_return) * 100
+                    capped = max(-MAX_PER_RECORD_ADJUSTMENT, min(MAX_PER_RECORD_ADJUSTMENT, raw))
+                    samples[coin].append(capped)
+    return samples
+
+
 def load_coin_scores(universe, history, sentiment_impacts=None, technical_indicators=None):
     """
     Pure function that calculates heuristic scores for the coin universe.
@@ -61,18 +80,7 @@ def load_coin_scores(universe, history, sentiment_impacts=None, technical_indica
         for coin in universe
     }
 
-    coin_adjustments = {coin: [] for coin in universe}
-    for record in history:
-        btc_return = record.get("btc_return")
-        if record.get("evaluated") and "performance" in record and btc_return is not None:
-            unpriced = record.get("unpriced", ())
-            for coin, p_change in record["performance"].items():
-                if coin in coin_adjustments and coin not in unpriced:
-                    raw = (p_change - btc_return) * 100
-                    capped = max(-MAX_PER_RECORD_ADJUSTMENT, min(MAX_PER_RECORD_ADJUSTMENT, raw))
-                    coin_adjustments[coin].append(capped)
-
-    for coin, adjustments in coin_adjustments.items():
+    for coin, adjustments in history_samples(universe, history).items():
         if adjustments:
             avg_adjustment = sum(adjustments) / len(adjustments)
             breakdowns[coin]["history_adjustment"] = avg_adjustment
