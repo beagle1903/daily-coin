@@ -29,6 +29,6 @@
 See GitHub Issues. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: empty (email delivery for the digest is a possible follow-up). Icebox: #13 (see AGENTS.md).
 
 ## Last session
-#104 on branch `issue-104-btc-relative-picks`: the history adjustment is each past pick's return minus `btc_return`; records without it are skipped (ADR 014). `STRATEGY_VERSION` is now `v4`, so its scored-run count starts at zero. Checked with tests only, not on a live run.
+#104 on branch `issue-104-btc-relative-picks`: the history adjustment is each past pick's return minus `btc_return`; records without it, and coins without a price (`unpriced`), are skipped (ADR 014). `STRATEGY_VERSION` is now `v4`, so its scored-run count starts at zero. Checked with tests only, not on a live run.
 
 #102 on branch `issue-102-run-cli-both-score`: `/run-cli both` runs quant then LLM (always `--no-hold-winners`) and compares them; `/run-cli score` shows only the score. Skill and docs only. The full `both` flow was not run live (paid LLM call).

@@ -114,7 +114,7 @@ def record_run(
     """
     Save everything one pipeline run changes in a single locked read-modify-write:
     the evaluation of the records it evaluated (keyed by record timestamp; the
-    fields ``performance``, ``portfolio_return`` and ``btc_return``) and,
+    fields ``performance``, ``portfolio_return``, ``btc_return`` and ``unpriced``) and,
     when ``portfolio`` is given, the new record. ``selection`` is the LLM mode's
     metadata; it stays on the record after its ``picks`` are dropped.
 

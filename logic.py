@@ -37,7 +37,8 @@ def load_coin_scores(universe, history, sentiment_impacts=None, technical_indica
 
     The history adjustment is each past pick's return minus BTC's return over the
     same interval. Records without a ``btc_return`` are skipped, so raw and
-    relative returns are never mixed (#104).
+    relative returns are never mixed, and so are a record's ``unpriced`` coins,
+    whose stored 0% change is only a placeholder (#104).
 
     :return: (scores, breakdowns) where scores is dict[str, float] and
              breakdowns is dict[str, dict] of intended score components.
@@ -64,8 +65,9 @@ def load_coin_scores(universe, history, sentiment_impacts=None, technical_indica
     for record in history:
         btc_return = record.get("btc_return")
         if record.get("evaluated") and "performance" in record and btc_return is not None:
+            unpriced = record.get("unpriced", ())
             for coin, p_change in record["performance"].items():
-                if coin in coin_adjustments:
+                if coin in coin_adjustments and coin not in unpriced:
                     raw = (p_change - btc_return) * 100
                     capped = max(-MAX_PER_RECORD_ADJUSTMENT, min(MAX_PER_RECORD_ADJUSTMENT, raw))
                     coin_adjustments[coin].append(capped)
@@ -461,6 +463,8 @@ def evaluate_performance(unevaluated_records, current_prices, history, tradeable
 
     Each result also has ``portfolio_return`` (equal-weight average) and
     ``btc_return`` (holding BTC over the same interval, None if a price is missing).
+    ``unpriced`` lists the coins whose 0.0 change stands in for a missing price;
+    it is left out when there are none.
 
     :param unevaluated_records: List of unevaluated history records
     :param current_prices: Dict of coin symbol -> current price
@@ -481,6 +485,7 @@ def evaluate_performance(unevaluated_records, current_prices, history, tradeable
         old_prices = record["entry_prices"]
 
         performance = {}
+        unpriced = []
         for coin in portfolio:
             old_p = old_prices.get(coin, 0)
             curr_p = current_prices.get(coin, 0)
@@ -493,14 +498,18 @@ def evaluate_performance(unevaluated_records, current_prices, history, tradeable
                 else:
                     # Transient price fetch error, but coin still tradeable. Assume 0.0 change.
                     performance[coin] = 0.0
+                    unpriced.append(coin)
             else:
                 performance[coin] = 0.0
+                unpriced.append(coin)
 
         evaluation = {
             "performance": performance,
             "portfolio_return": portfolio_return(performance),
             "btc_return": benchmark_return(old_prices, current_prices),
         }
+        if unpriced:
+            evaluation["unpriced"] = unpriced
         for r in updated_history:
             if r.get("timestamp") == record["timestamp"]:
                 r.update(evaluation)

@@ -200,6 +200,27 @@ def test_records_without_btc_return_do_not_feed_the_history_adjustment():
     assert breakdowns["ETHUSDT"]["history_adjustment"] == pytest.approx(2.0)
 
 
+def test_coins_without_a_price_do_not_feed_the_history_adjustment():
+    record = {
+        "timestamp": 1,
+        "portfolio": ["ETHUSDT", "SOLUSDT", "ADAUSDT", "XRPUSDT", "GONEUSDT"],
+        # ADA has no entry price, SOL's current price fetch failed, XRP is really flat
+        "entry_prices": {"ETHUSDT": 100.0, "SOLUSDT": 10.0, "XRPUSDT": 1.0, "GONEUSDT": 1.0, "BTCUSDT": 100.0},
+    }
+    current_prices = {"ETHUSDT": 106.0, "ADAUSDT": 1.0, "XRPUSDT": 1.0, "BTCUSDT": 104.0}
+    tradeable = ["ETHUSDT", "SOLUSDT", "ADAUSDT", "XRPUSDT", "BTCUSDT"]
+
+    history, results = evaluate_performance([record], current_prices, [record], tradeable)
+
+    assert results[0]["unpriced"] == history[0]["unpriced"] == ["SOLUSDT", "ADAUSDT"]
+    assert results[0]["performance"]["SOLUSDT"] == 0.0  # the displayed change is unchanged
+    _, breakdowns = load_coin_scores(record["portfolio"], history)
+    adjustments = {coin: b["history_adjustment"] for coin, b in breakdowns.items()}
+    assert adjustments == pytest.approx(
+        {"ETHUSDT": 2.0, "SOLUSDT": 0.0, "ADAUSDT": 0.0, "XRPUSDT": -4.0, "GONEUSDT": -5.0}
+    )
+
+
 def test_load_coin_scores_empty_universe():
     scores, breakdowns = load_coin_scores([], [])
     assert scores == {}
