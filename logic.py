@@ -35,6 +35,10 @@ def load_coin_scores(universe, history, sentiment_impacts=None, technical_indica
     """
     Pure function that calculates heuristic scores for the coin universe.
 
+    The history adjustment is each past pick's return minus BTC's return over the
+    same interval. Records without a ``btc_return`` are skipped, so raw and
+    relative returns are never mixed (#104).
+
     :return: (scores, breakdowns) where scores is dict[str, float] and
              breakdowns is dict[str, dict] of intended score components.
     """
@@ -58,10 +62,11 @@ def load_coin_scores(universe, history, sentiment_impacts=None, technical_indica
 
     coin_adjustments = {coin: [] for coin in universe}
     for record in history:
-        if record.get("evaluated") and "performance" in record:
+        btc_return = record.get("btc_return")
+        if record.get("evaluated") and "performance" in record and btc_return is not None:
             for coin, p_change in record["performance"].items():
                 if coin in coin_adjustments:
-                    raw = p_change * 100
+                    raw = (p_change - btc_return) * 100
                     capped = max(-MAX_PER_RECORD_ADJUSTMENT, min(MAX_PER_RECORD_ADJUSTMENT, raw))
                     coin_adjustments[coin].append(capped)
 
@@ -177,7 +182,7 @@ def format_pick_explanation(
     history_adjustment = breakdown.get("history_adjustment", 0.0)
     if history_adjustment != 0:
         kind = "bonus" if history_adjustment > 0 else "penalty"
-        parts.append(f"Past picks added a {kind} of {history_adjustment:+.2f}.")
+        parts.append(f"Past picks, measured against BTC, added a {kind} of {history_adjustment:+.2f}.")
 
     news_adjustment = breakdown.get("news_adjustment", 0.0)
     if news_adjustment != 0:

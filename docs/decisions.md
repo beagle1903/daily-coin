@@ -64,3 +64,8 @@
 **Context:** With a 30-day history TTL and one run a day, only about 23 records are ever old enough for the 7-day score, so the verdict (n >= 30, ADR 012) stays `insufficient_data` forever (#92).
 **Decision:** `HISTORY_TTL_SECONDS` is 90 days. A separate `LEARNING_WINDOW_SECONDS` (30 days) limits which evaluated records feed the history adjustment (`logic.learning_records`), so the longer history does not change the picks. Full records are kept rather than slim ones past the TTL, so `history.json` keeps one record shape.
 **Consequences:** About 80 daily runs can be scored at any time; the score is a rolling 90-day view, not all-time. `history.json` and `GET /api/history` grow about threefold (one run a day stays under a few hundred KB).
+
+## 014 - Past picks are scored relative to BTC
+**Context:** The history adjustment used each past pick's raw price change, so a coin that gained 2% while BTC gained 4% still got a bonus. The learning loop partly rewarded a rising market instead of good picks (#104).
+**Decision:** The adjustment per record is `(coin return - btc_return) * 100`, still capped at `MAX_PER_RECORD_ADJUSTMENT` and averaged over the learning window. Records with a missing or null `btc_return` are skipped rather than falling back to raw returns, so the two are never mixed. `STRATEGY_VERSION` is `v4`.
+**Consequences:** No migration, because evaluated records already store `btc_return`. The `v4` count towards `SCORE_MIN_RUNS` starts at zero. BTC's own history adjustment is always 0. A coin whose price fetch failed is stored as a 0% change, so it now gets the opposite of BTC's move instead of no adjustment. Displayed coin changes, hold winners and the 7-day score still use the same returns as before.

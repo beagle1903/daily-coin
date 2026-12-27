@@ -22,15 +22,13 @@
 - Hold winners (#22): opt-in `hold_winners` setting, CLI `--hold-winners/--no-hold-winners`, dashboard checkbox and "Held" tag, `/run-cli hold|fresh` (ADR 010). Not yet tried on a live Binance run.
 - Daily digest (#23): `main.py digest` for cron/Task Scheduler, plain-text one-pager, exit 0/1, sample schedules in the README (ADR 011). Checked offline (mock run exits 1); a live run was not tried.
 - Midas allowlist (#89): `midas_coins.json` matches the 358 coins on https://www.getmidas.com/canli-kripto/ as of 2026-12-21; it is copied by hand, so recheck it now and then.
-- Strategy score (#86): `main.py score` scores each record at a fixed 7 days vs BTC (daily klines, BTC backfilled), per `strategy_version` (now `v3`, old records `unversioned`) and selection mode (#98), with the fixed verdict bar (ADR 012). Checked offline only (Binance was blocked in the session); a live run on the real history was not tried. #92 raised the history TTL to 90 days so n = 30 is reachable.
+- Strategy score (#86): `main.py score` scores each record at a fixed 7 days vs BTC (daily klines, BTC backfilled), per `strategy_version` (now `v4`, old records `unversioned`) and selection mode (#98), with the fixed verdict bar (ADR 012). Checked offline only (Binance was blocked in the session); a live run on the real history was not tried. #92 raised the history TTL to 90 days so n = 30 is reachable.
 - Coverage gate (#77): CI runs `pytest --cov` and fails below `fail_under` (95) in `pyproject.toml`; measured 96% on app modules (tests excluded). Raise the threshold as coverage grows. Frontend has no tests, so no frontend coverage.
 
 ## Open work
 See GitHub Issues. The #45 project audit (sub-issues #28–#44) is complete: all bugs, reductions and enhancements are merged, the last being #40 (PR 64). Product backlog: empty (email delivery for the digest is a possible follow-up). Icebox: #13 (see AGENTS.md).
 
 ## Last session
+#104 on branch `issue-104-btc-relative-picks`: the history adjustment is each past pick's return minus `btc_return`; records without it are skipped (ADR 014). `STRATEGY_VERSION` is now `v4`, so its scored-run count starts at zero. Checked with tests only, not on a live run.
+
 #102 on branch `issue-102-run-cli-both-score`: `/run-cli both` runs quant then LLM (always `--no-hold-winners`) and compares them; `/run-cli score` shows only the score. Skill and docs only. The full `both` flow was not run live (paid LLM call).
-
-#98 on branch `issue-98-score-per-mode`: `main.py score` prints a row per version and selection mode and a verdict per mode for the current version; the one-hour rule applies inside each group. The picker is unchanged, so `STRATEGY_VERSION` stays `v3`.
-
-#99 on branch `issue-99-price-headline-sentiment`: `VADER_CRYPTO_LEXICON` knows price moves and treats "hand" as neutral, so "XRP falls 19%... upper hand" is Bearish, not Bullish. `STRATEGY_VERSION` is now `v3`.

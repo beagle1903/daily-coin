@@ -18,7 +18,8 @@ def test_load_coin_scores():
         "performance": {
             "BTCUSDT": 0.05,
             "ETHUSDT": -0.02
-        }
+        },
+        "btc_return": 0.0,
     }]
     sentiment_impacts = [
         {"coin": "BTCUSDT", "adjustment": 0.5, "headline": "Bitcoin rallies", "sentiment": "Bullish"}
@@ -169,6 +170,36 @@ def test_pick_portfolio_empty_stable_only():
     assert len(volatile_picks) == 1
     assert volatile_picks[0] in {"BTC", "ETH"}
 
+@pytest.mark.parametrize(
+    "coin_return, btc_return, expected",
+    [
+        (0.02, 0.04, -2.0),  # rose less than BTC: penalty
+        (-0.01, -0.04, 3.0),  # fell less than BTC: bonus
+        (0.04, 0.04, 0.0),
+        (0.20, 0.01, 5.0),  # capped
+        (-0.01, 0.20, -5.0),  # the cap applies to the difference
+    ],
+)
+def test_history_adjustment_is_relative_to_btc(coin_return, btc_return, expected):
+    history = [{"evaluated": True, "performance": {"ETHUSDT": coin_return}, "btc_return": btc_return}]
+    scores, breakdowns = load_coin_scores(["ETHUSDT"], history)
+    assert breakdowns["ETHUSDT"]["history_adjustment"] == pytest.approx(expected)
+    assert scores["ETHUSDT"] == pytest.approx(10.0 + expected)
+
+
+def test_records_without_btc_return_do_not_feed_the_history_adjustment():
+    missing = {"evaluated": True, "performance": {"ETHUSDT": 0.05}}
+    null = {**missing, "btc_return": None}
+    scored = {"evaluated": True, "performance": {"ETHUSDT": 0.03}, "btc_return": 0.01}
+
+    _, breakdowns = load_coin_scores(["ETHUSDT"], [missing, null])
+    assert breakdowns["ETHUSDT"]["history_adjustment"] == 0.0
+
+    # Skipped records do not dilute the average either
+    _, breakdowns = load_coin_scores(["ETHUSDT"], [missing, null, scored])
+    assert breakdowns["ETHUSDT"]["history_adjustment"] == pytest.approx(2.0)
+
+
 def test_load_coin_scores_empty_universe():
     scores, breakdowns = load_coin_scores([], [])
     assert scores == {}
@@ -239,7 +270,7 @@ def test_format_pick_explanation_btc_full_example():
     assert text == (
         "BTC is in the Stable bucket (lowest ~33% of 30-day variance among tradeable pairs this run). "
         "Score 18.50 is well above the Stable average of 12.40 (rank 3 of 12 by score). "
-        "Past picks added a bonus of +5.00. "
+        "Past picks, measured against BTC, added a bonus of +5.00. "
         "Bullish news (Bitcoin rallies as ETF inflows hit a record) added +0.50. "
         "RSI 22.0 is oversold; +2.0. "
         "MACD is above its signal (+1.0). "
@@ -288,7 +319,7 @@ def test_format_pick_explanation_penalty_overbought_below_signal():
     }
     stats = {"bucket_size": 8, "bucket_rank": 7, "bucket_avg_score": 11.0}
     text = format_pick_explanation(breakdown, stats, "Volatile", 33.3, "ETH")
-    assert "Past picks added a penalty of -2.00." in text
+    assert "Past picks, measured against BTC, added a penalty of -2.00." in text
     assert "Bearish news (ETH dumps after hack) added -0.40." in text
     assert "RSI 75.0 is overbought; -2.0." in text
     assert "MACD is below its signal (-1.0)." in text

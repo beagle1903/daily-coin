@@ -30,7 +30,7 @@
 
 ## Design Patterns
 - **Separation of Concerns:** CLI routing (`main.py`) and HTTP routing (`server.py`) are separated from selection logic (`logic.py`) and data fetching (`binance_client.py`, `news.py`). Both entry points call `portfolio_service.generate_portfolio`.
-- **Heuristic Feedback Loop:** The app "learns" from its past picks of the last 30 days (`LEARNING_WINDOW_SECONDS`, applied by `logic.learning_records`; history itself is kept 90 days for the strategy score), applying percentage gain/loss adjustments to the baseline scores (capped in `logic.py`).
+- **Heuristic Feedback Loop:** The app "learns" from its past picks of the last 30 days (`LEARNING_WINDOW_SECONDS`, applied by `logic.learning_records`; history itself is kept 90 days for the strategy score), adjusting the baseline scores by each pick's return minus `btc_return`, in percentage points (capped per record at `MAX_PER_RECORD_ADJUSTMENT` and averaged in `logic.load_coin_scores`). Records with a missing or null `btc_return` are skipped (ADR 014).
 
 ## Development & Execution Commands
 See the [README](../README.md) for setup, running the CLI and web app, tests and lint, and [local-docker.md](local-docker.md) for Docker Desktop.
