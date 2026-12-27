@@ -148,14 +148,19 @@ def test_pending_horizon_and_same_hour_runs():
     assert (week.n, week.pending, week.mean_correlation, week.positive_rate) == (0, 2, None, None)
 
 
-def test_overlapping_runs_are_not_counted_as_separate():
+@pytest.mark.parametrize("hours, separate", [
+    (6, 1),
+    (24, 1),  # the 1-day return of a noon run ends at midnight, 36 hours later
+    (36, 2),
+])
+def test_overlapping_runs_are_not_counted_as_separate(hours, separate):
     history, closes = two_runs()
-    third = record(history[1]["timestamp"] + 6 * HOUR)
+    third = record(history[1]["timestamp"] + hours * HOUR)
     history.append(third)
     for i, coin in enumerate(COINS):
         closes[coin][day_ms(third["timestamp"] + DAY)] = 100.0 + i
     score = replay_history(history, fetcher(closes), NOW, horizons=(DAY,))[0][0]
-    assert (score.n, score.independent) == (2, 1)
+    assert (score.n, score.independent) == (2, separate)
 
 
 def test_failed_symbol_is_left_out_but_an_outage_raises():

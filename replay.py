@@ -69,8 +69,16 @@ class ReplayScore:
 
     @property
     def independent(self) -> int:
-        """Runs left when their return periods may not overlap."""
-        return len(_spaced([t for t, _, _ in self.results], self.horizon_seconds))
+        """
+        Runs left when their return periods may not overlap. A period ends at the
+        daily close after the horizon, so it is up to a day longer than the horizon.
+        """
+        count, free_from = 0, float("-inf")
+        for timestamp in sorted(t for t, _, _ in self.results):
+            if timestamp >= free_from:
+                count += 1
+                free_from = _exit_day(timestamp, self.horizon_seconds) / 1000 + DAY_SECONDS
+        return count
 
 
 def _spaced(timestamps: List[float], gap: float) -> List[float]:

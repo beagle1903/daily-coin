@@ -29,4 +29,4 @@
 See GitHub Issues. Epic #106 (self-learning loop) comes first: #107 (replay), then #108, #109, #110 and #116, merged back to back as one `v5` with no runs in between. Standalone: #111 to #115. Icebox: #13 (see AGENTS.md).
 
 ## Last session
-#107 on branch `issue-107-learning-replay`: `main.py replay` (`replay.py`) checks whether the history adjustment predicted later returns; read-only, picks unchanged, `STRATEGY_VERSION` stays `v4`. Baseline on the saved history (2026-12-27): mean rank correlation +0.05 at 1 day (28 runs, 11 separate) and +0.10 at 7 days (16 runs, only 2 separate); the `shrunk` variant gives +0.05 and +0.13. Too few separate 7-day periods to conclude anything yet.
+#107 on branch `issue-107-learning-replay`: `main.py replay` (`replay.py`) checks whether the history adjustment predicted later returns; read-only, picks unchanged, `STRATEGY_VERSION` stays `v4`. Baseline on the saved history (2026-12-27): mean rank correlation +0.05 at 1 day (28 runs, 9 separate) and +0.10 at 7 days (16 runs, only 2 separate); the `shrunk` variant gives +0.05 and +0.13. Too few separate 7-day periods to conclude anything yet.
