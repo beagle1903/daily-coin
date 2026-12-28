@@ -5,7 +5,7 @@
 ## Current Status
 - CLI (`main.py`), shared portfolio service, FastAPI backend (`server.py`), and Vite + React dashboard (`frontend/`) are implemented.
 - The 2026-08 code review (`reviews/`, removed in #44) is fully addressed; remaining work is in GitHub issues, not local task files.
-- History TTL is 90 days (`HISTORY_TTL_SECONDS`); the learning loop uses only the last 30 days (`LEARNING_WINDOW_SECONDS`, #92, ADR 013). Default portfolio size is 3 stable + 6 volatile.
+- History TTL is 90 days (`HISTORY_TTL_SECONDS`); the learning loop uses only the last 30 days (`LEARNING_WINDOW_SECONDS`, #92, ADR 013) and each pick's return over a fixed 7 days (`LEARNING_INTERVAL_SECONDS`, #108, ADR 016). Default portfolio size is 3 stable + 6 volatile.
 - GitHub Actions CI (`.github/workflows/ci.yml`) runs ruff and pytest on Python 3.12 (backend job), plus frontend lint and build on Node 22, on PRs and pushes to `main`.
 - Local Docker workspace and the VS Code dev container are on `main`; the Cursor Cloud Agent config (`.cursor/`) was removed in #40.
 - Portfolio query/settings counts are bounded (`gt=0`, `le=PORTFOLIO_COUNT_MAX`) from #12.
@@ -22,13 +22,11 @@
 - Hold winners (#22): opt-in `hold_winners` setting, CLI `--hold-winners/--no-hold-winners`, dashboard checkbox and "Held" tag, `/run-cli hold|fresh` (ADR 010). Not yet tried on a live Binance run.
 - Daily digest (#23): `main.py digest` for cron/Task Scheduler, plain-text one-pager, exit 0/1, sample schedules in the README (ADR 011). Checked offline (mock run exits 1); a live run was not tried.
 - Midas allowlist (#89): `midas_coins.json` matches the 358 coins on https://www.getmidas.com/canli-kripto/ as of 2026-12-21; it is copied by hand, so recheck it now and then.
-- Strategy score (#86): `main.py score` scores each record at a fixed 7 days vs BTC (daily klines, BTC backfilled), per `strategy_version` (now `v4`, old records `unversioned`) and selection mode (#98), with the fixed verdict bar (ADR 015). Checked offline only (Binance was blocked in the session); a live run on the real history was not tried. #92 raised the history TTL to 90 days so n = 30 is reachable.
+- Strategy score (#86): `main.py score` scores each record at a fixed 7 days vs BTC (daily klines, BTC backfilled), per `strategy_version` (now `v5`, old records `unversioned`) and selection mode (#98), with the fixed verdict bar (ADR 015). Checked offline only (Binance was blocked in the session); a live run on the real history was not tried. #92 raised the history TTL to 90 days so n = 30 is reachable.
 - Coverage gate (#77): CI runs `pytest --cov` and fails below `fail_under` (95) in `pyproject.toml`; measured 96% on app modules (tests excluded). Raise the threshold as coverage grows. Frontend has no tests, so no frontend coverage.
 
 ## Open work
-See GitHub Issues. Epic #106 (self-learning loop) comes first: #107 (replay), then #108, #109, #110 and #116, merged back to back as one `v5` with no runs in between. Standalone: #111, #113, #114, #115. Icebox: #13 (see AGENTS.md).
+See GitHub Issues. Epic #106 (self-learning loop) comes first: #107 (replay) is done; #108 (PR open), #109, #110 and #116 are merged back to back as one `v5` with no runs in between, so do not merge the #108 PR alone. Standalone: #111, #113, #114, #115. Icebox: #13 (see AGENTS.md).
 
 ## Last session
-#112 on branch `issue-112-stricter-score-verdict`: `main.py score` counts one run per UTC day and `pass` needs the mean excess to clear 2 overlap-corrected standard errors (ADR 015, chosen from simulations, not from the saved scores). Picks unchanged, `STRATEGY_VERSION` stays `v4`. Not run against live Binance.
-
-#107 baseline (`main.py replay`, 2026-12-27): mean rank correlation +0.05 at 1 day (28 runs, 9 separate) and +0.10 at 7 days (16 runs, only 2 separate); the `shrunk` variant gives +0.05 and +0.13. Too few separate 7-day periods to conclude anything yet.
+#108 on branch `issue-108-fixed-learning-interval`: the history adjustment uses returns over a fixed 7 days from the save, from hourly klines, whenever the next run happens. The replay did not clearly favour any interval; 7 days was chosen because it matches the score horizon (ADR 016 has the numbers). `STRATEGY_VERSION` is `v5`. `main.py replay` was run on live Binance; `run` and `digest` were not. For #109: 59% of the 7-day samples are at the ±5 cap. For #116: a suspended pair has no candle at the 7-day mark, so its sample is already skipped.

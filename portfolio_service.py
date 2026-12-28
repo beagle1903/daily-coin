@@ -9,6 +9,7 @@ import weakref
 from binance_client import (
     fetch_all_market_data,
     get_current_prices,
+    get_hourly_closes,
     get_tradeable_symbols,
     mock_serve_count,
 )
@@ -30,8 +31,10 @@ from logic import (
     base_symbol,
     compute_bucket_stats,
     evaluate_performance,
+    fixed_interval_returns,
     format_pick_explanation,
     last_portfolio_winners,
+    learning_price_ranges,
     learning_records,
     load_coin_scores,
     pick_portfolio,
@@ -283,8 +286,17 @@ async def _generate_portfolio(
 
     universe = available_stable + available_volatile
 
+    # Past picks are measured over a fixed interval, not by the evaluation above (#108)
+    now = time.time()
+    past_records = learning_records(history, now)
+    needed = {*universe, BENCHMARK_SYMBOL}
+    ranges = {
+        coin: span for coin, span in learning_price_ranges(past_records, now).items()
+        if coin in needed
+    }
+    closes = await get_hourly_closes(ranges) if ranges else {}
     scores, breakdowns = load_coin_scores(
-        universe, learning_records(history, time.time()), impacts, market_data
+        universe, fixed_interval_returns(past_records, closes, now), impacts, market_data
     )
 
     # 5. Pick portfolio (raises ConstraintError if the constraints cannot be met)

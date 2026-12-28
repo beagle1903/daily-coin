@@ -15,6 +15,7 @@ from constants import (
     KLINE_FAILURE_BREAKER_RATIO,
     KLINE_INTERVAL,
     KLINE_LIMIT,
+    LEARNING_KLINE_INTERVAL,
     MACD_FAST,
     MACD_SIGNAL,
     MACD_SLOW,
@@ -32,6 +33,7 @@ from constants import (
 
 _client = None
 MOCK_DATA_UNTIL = 0
+HOURLY_PAGE_CANDLES = 1000  # the most klines Binance returns per request
 
 def _is_mock_mode_active():
     if os.environ.get("OFFLINE_MOCK", "").lower() in ("true", "1"):
@@ -240,6 +242,67 @@ def calculate_macd(closes):
     signal_series = ema(valid_macd, MACD_SIGNAL)
     return float(macd_series[-1]), float(signal_series[-1])
 
+async def _get_klines(client, sem, symbol, max_retries, **params):
+    """Klines of one symbol, or None when every attempt failed (logged)."""
+    for attempt in range(max_retries):
+        try:
+            async with sem:
+                return await asyncio.wait_for(
+                    client.get_klines(symbol=symbol, **params),
+                    timeout=BINANCE_REQUEST_TIMEOUT_SECONDS,
+                )
+        except Exception as e:
+            if attempt == max_retries - 1:
+                # One symbol failing is not an outage: log it and leave the circuit
+                # breaker alone. Callers handle broad failure.
+                logging.warning(
+                    "Binance kline fetch failed for %s after %d attempts (%s: %s); "
+                    "leaving it out of this run",
+                    symbol, max_retries, type(e).__name__, e,
+                )
+                return None
+            await asyncio.sleep(1)
+
+async def get_hourly_closes(ranges, max_retries=3):
+    """
+    Closes of the hourly candles for the learning interval (#108).
+
+    :param ranges: {symbol: (start_ms, end_ms)}, both hourly candle open times.
+    :return: {symbol: {open time in ms: close}}. The value is None when Binance is
+             unavailable or the symbol's request failed. The candle of the current
+             hour is not closed and is left out.
+    """
+    failed = dict.fromkeys(ranges)
+    if not ranges or _is_mock_mode_active():
+        return failed
+    page_ms = HOURLY_PAGE_CANDLES * 3600 * 1000
+    client = None
+    try:
+        client = await AsyncClient.create(api_key=BINANCE_API_KEY, api_secret=BINANCE_API_SECRET)
+        sem = asyncio.Semaphore(SEMAPHORE_LIMIT)
+
+        async def fetch(symbol, start_ms, end_ms):
+            closes = {}
+            for start in range(int(start_ms), int(end_ms) + 1, page_ms):
+                klines = await _get_klines(
+                    client, sem, symbol, max_retries, interval=LEARNING_KLINE_INTERVAL,
+                    startTime=start, endTime=min(start + page_ms - 1, int(end_ms)),
+                    limit=HOURLY_PAGE_CANDLES,
+                )
+                if klines is None:
+                    return symbol, None
+                now_ms = _time.time() * 1000
+                closes.update({int(k[0]): float(k[4]) for k in klines if int(k[6]) < now_ms})
+            return symbol, closes
+
+        return dict(await asyncio.gather(*(fetch(s, *r) for s, r in ranges.items())))
+    except Exception as e:
+        logging.warning("Binance hourly klines failed (%s: %s)", type(e).__name__, e)
+        return failed
+    finally:
+        if client:
+            await client.close_connection()
+
 async def fetch_all_market_data(symbols, max_retries=3):
     cache_key = f"market_data_{hash(tuple(sorted(symbols)))}"
     cached = _cache_get(cache_key, MARKET_DATA_CACHE_TTL)
@@ -259,29 +322,9 @@ async def fetch_all_market_data(symbols, max_retries=3):
             sem = asyncio.Semaphore(SEMAPHORE_LIMIT)
 
             async def fetch_with_semaphore(symbol):
-                for attempt in range(max_retries):
-                    try:
-                        async with sem:
-                            klines = await asyncio.wait_for(
-                                client.get_klines(
-                                    symbol=symbol,
-                                    interval=KLINE_INTERVAL,
-                                    limit=KLINE_LIMIT,
-                                ),
-                                timeout=BINANCE_REQUEST_TIMEOUT_SECONDS
-                            )
-                            return symbol, klines
-                    except Exception as e:
-                        if attempt == max_retries - 1:
-                            # One symbol failing is not an outage: log it and leave the
-                            # circuit breaker alone. Broad failure is handled below.
-                            logging.warning(
-                                "Binance kline fetch failed for %s after %d attempts (%s: %s); "
-                                "leaving it out of this run",
-                                symbol, max_retries, type(e).__name__, e,
-                            )
-                            return symbol, None
-                        await asyncio.sleep(1)
+                return symbol, await _get_klines(
+                    client, sem, symbol, max_retries, interval=KLINE_INTERVAL, limit=KLINE_LIMIT
+                )
 
             tasks = [fetch_with_semaphore(s) for s in symbols]
             results = await asyncio.gather(*tasks)
