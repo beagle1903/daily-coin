@@ -19,7 +19,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from binance_client import get_daily_closes, get_sync_client
+from binance_client import get_daily_closes, get_hourly_closes, get_sync_client
 from constants import (
     MIN_EVALUATION_AGE_SECONDS,
     PORTFOLIO_COUNT_MAX,
@@ -544,7 +544,7 @@ def format_replay(scores, failed) -> list[str]:
     ]
     if failed:
         names = ", ".join(coin.replace("USDT", "") for coin in failed)
-        lines.append(f"Left out, no daily klines: {names}")
+        lines.append(f"Left out, klines failed: {names}")
     return lines
 
 
@@ -559,7 +559,10 @@ def replay_learning():
         typer.echo("The replay needs Binance daily klines, and Binance is unavailable.", err=True)
         raise typer.Exit(code=1)
     try:
-        scores, failed = replay_history(load_history(), get_daily_closes, time.time())
+        scores, failed = replay_history(
+            load_history(), get_daily_closes,
+            lambda ranges: asyncio.run(get_hourly_closes(ranges)), time.time(),
+        )
     except PriceFetchError as e:
         typer.echo(f"Replay failed: {e}.", err=True)
         raise typer.Exit(code=1) from None

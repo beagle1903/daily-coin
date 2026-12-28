@@ -1,7 +1,7 @@
 """
 Offline check of the learning loop (#107): does the history adjustment predict
 later returns? For every saved run, the adjustment is rebuilt from the records that
-were already evaluated by then (no look-ahead) and rank-correlated with the returns
+had reached the learning interval by then (no look-ahead) and rank-correlated with the returns
 its coins had afterwards, from Binance daily klines. Nothing is written to history.
 """
 from dataclasses import dataclass
@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from constants import (
-    MIN_EVALUATION_AGE_SECONDS,
+    BENCHMARK_SYMBOL,
     REPLAY_EVALUATION_MARGIN_SECONDS,
     REPLAY_HORIZONS_SECONDS,
     REPLAY_MAX_CONSECUTIVE_FAILURES,
@@ -19,23 +19,35 @@ from constants import (
     REPLAY_SAME_RUN_SECONDS,
     REPLAY_SHRINK_SAMPLES,
 )
-from logic import history_samples, learning_records
+from logic import (
+    fixed_interval_returns,
+    history_samples,
+    learning_price_ranges,
+    learning_records,
+)
 from scoring import DAY_SECONDS, DailyClosesFetcher, PriceFetchError, day_ms
 
-# rule(universe, records) -> {coin: adjustment}, only for coins that have samples
+# fetch({symbol: (start_ms, end_ms)}) -> {symbol: {hour open time in ms: close}}, with
+# None for a symbol whose request failed
+HourlyClosesFetcher = Callable[
+    [Dict[str, Tuple[int, int]]], Dict[str, Optional[Dict[int, float]]]
+]
+
+# rule(universe, returns) -> {coin: adjustment}, only for coins that have samples.
+# ``returns`` is the output of logic.fixed_interval_returns.
 Rule = Callable[[List[str], List[Dict[str, Any]]], Dict[str, float]]
 
 
-def current_rule(universe, records):
+def current_rule(universe, returns):
     """The adjustment the picker uses: the plain average of the capped samples."""
-    return {c: mean(s) for c, s in history_samples(universe, records).items() if s}
+    return {c: mean(s) for c, s in history_samples(universe, returns).items() if s}
 
 
-def shrunk_rule(universe, records):
+def shrunk_rule(universe, returns):
     """Variant: the same average, pulled towards 0 when a coin has few samples."""
     return {
         c: sum(s) / (len(s) + REPLAY_SHRINK_SAMPLES)
-        for c, s in history_samples(universe, records).items() if s
+        for c, s in history_samples(universe, returns).items() if s
     }
 
 
@@ -103,23 +115,17 @@ def rank_correlation(a: List[float], b: List[float]) -> Optional[float]:
     return float(np.corrcoef(ranks_a, ranks_b)[0, 1])
 
 
-def known_records(records: List[Dict[str, Any]], timestamp: float) -> List[Dict[str, Any]]:
+def known_returns(
+    records: List[Dict[str, Any]], closes: Dict[str, Optional[Dict[int, float]]], timestamp: float
+) -> List[Dict[str, Any]]:
     """
-    Records the run saved at ``timestamp`` could learn from. History does not store
-    when a record was evaluated, so it is taken to be the first saved run after the
-    minimum age. The margin is there because a run checks ages when it starts but is
-    saved when it ends: a borderline record counts as known one run late, never early.
+    What the run saved at ``timestamp`` could learn from. The margin is there because
+    a run reads prices before it is saved: a borderline record counts as known one run
+    late, never early.
     """
-    age = MIN_EVALUATION_AGE_SECONDS + REPLAY_EVALUATION_MARGIN_SECONDS
-    known = []
-    for record in records:
-        evaluated_at = min(
-            (r["timestamp"] for r in records if r["timestamp"] - record["timestamp"] >= age),
-            default=None,
-        )
-        if evaluated_at is not None and evaluated_at <= timestamp:
-            known.append(record)
-    return learning_records(known, timestamp)
+    return fixed_interval_returns(
+        learning_records(records, timestamp), closes, timestamp - REPLAY_EVALUATION_MARGIN_SECONDS
+    )
 
 
 def _exit_day(timestamp: float, horizon: int) -> int:
@@ -156,6 +162,7 @@ def _fetch_closes(needed: Dict[str, List[int]], fetch: DailyClosesFetcher):
 def replay_history(
     history: List[Dict[str, Any]],
     fetch: DailyClosesFetcher,
+    fetch_hourly: HourlyClosesFetcher,
     now: float,
     rules: Optional[Dict[str, Rule]] = None,
     horizons=REPLAY_HORIZONS_SECONDS,
@@ -167,18 +174,23 @@ def replay_history(
     Returns are not taken relative to BTC: within one run that subtracts the same
     number from every coin, so the ranks do not change.
 
-    :raises PriceFetchError: when several kline requests in a row fail.
+    :raises PriceFetchError: when several daily requests in a row fail, or BTC's hourly
+        klines do, without which nothing can be learned.
     """
     rules = RULES if rules is None else rules
     records = [r for r in history if r.get("timestamp") and r.get("entry_prices")]
     kept = set(_spaced([r["timestamp"] for r in records], REPLAY_SAME_RUN_SECONDS))
+    ranges = learning_price_ranges(records, now)
+    hourly = fetch_hourly(ranges) if ranges else {}
+    if ranges and hourly.get(BENCHMARK_SYMBOL) is None:
+        raise PriceFetchError("hourly klines could not be fetched for BTC")
     runs = []  # (timestamp, entry prices, adjustments by rule)
     for record in records:
         timestamp = record["timestamp"]
         if timestamp not in kept:
             continue
         entry = {c: p for c, p in record["entry_prices"].items() if p > 0}
-        known = known_records(records, timestamp)
+        known = known_returns(records, hourly, timestamp)
         runs.append((timestamp, entry, {n: rule(list(entry), known) for n, rule in rules.items()}))
 
     needed: Dict[str, List[int]] = {}
@@ -188,6 +200,7 @@ def replay_history(
                 for coin in set().union(*adjustments.values()):
                     needed.setdefault(coin, []).append(_exit_day(timestamp, horizon))
     closes, failed = _fetch_closes(needed, fetch) if needed else ({}, [])
+    failed = sorted({*failed, *(coin for coin in ranges if hourly.get(coin) is None)})
 
     scores = []
     for horizon in horizons:

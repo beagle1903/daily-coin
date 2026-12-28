@@ -1,10 +1,13 @@
 import pytest
 
+from constants import LEARNING_INTERVAL_SECONDS
 from logic import (
     benchmark_return,
     compute_bucket_stats,
     evaluate_performance,
+    fixed_interval_returns,
     format_pick_explanation,
+    learning_price_ranges,
     load_coin_scores,
     pick_portfolio,
     portfolio_return,
@@ -13,8 +16,7 @@ from logic import (
 
 def test_load_coin_scores():
     universe = ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
-    history = [{
-        "evaluated": True,
+    past_returns = [{
         "performance": {
             "BTCUSDT": 0.05,
             "ETHUSDT": -0.02
@@ -30,7 +32,7 @@ def test_load_coin_scores():
         "SOLUSDT": {"rsi": 50.0, "macd": 0.0, "signal": 0.0}
     }
 
-    scores, breakdowns = load_coin_scores(universe, history, sentiment_impacts, technical_indicators)
+    scores, breakdowns = load_coin_scores(universe, past_returns, sentiment_impacts, technical_indicators)
     assert scores["BTCUSDT"] == 18.5
     assert scores["ETHUSDT"] == 5.0
     assert scores["SOLUSDT"] == 10.0
@@ -181,26 +183,95 @@ def test_pick_portfolio_empty_stable_only():
     ],
 )
 def test_history_adjustment_is_relative_to_btc(coin_return, btc_return, expected):
-    history = [{"evaluated": True, "performance": {"ETHUSDT": coin_return}, "btc_return": btc_return}]
-    scores, breakdowns = load_coin_scores(["ETHUSDT"], history)
+    past_returns = [{"performance": {"ETHUSDT": coin_return}, "btc_return": btc_return}]
+    scores, breakdowns = load_coin_scores(["ETHUSDT"], past_returns)
     assert breakdowns["ETHUSDT"]["history_adjustment"] == pytest.approx(expected)
     assert scores["ETHUSDT"] == pytest.approx(10.0 + expected)
 
 
-def test_records_without_btc_return_do_not_feed_the_history_adjustment():
-    missing = {"evaluated": True, "performance": {"ETHUSDT": 0.05}}
-    null = {**missing, "btc_return": None}
-    scored = {"evaluated": True, "performance": {"ETHUSDT": 0.03}, "btc_return": 0.01}
+HOUR = 3600
+SAVED = 1_760_000_000 // HOUR * HOUR + 1800  # half past an hour
+EXIT_HOUR = SAVED - 1800 + LEARNING_INTERVAL_SECONDS  # opens the candle holding the 7-day mark
 
-    _, breakdowns = load_coin_scores(["ETHUSDT"], [missing, null])
-    assert breakdowns["ETHUSDT"]["history_adjustment"] == 0.0
 
-    # Skipped records do not dilute the average either
-    _, breakdowns = load_coin_scores(["ETHUSDT"], [missing, null, scored])
+def saved_record(**extra):
+    return {
+        "timestamp": SAVED,
+        "portfolio": ["ETHUSDT", "SOLUSDT"],
+        "entry_prices": {"BTCUSDT": 100.0, "ETHUSDT": 10.0, "SOLUSDT": 1.0},
+        **extra,
+    }
+
+
+def hourly_closes(**prices):
+    return {f"{coin}USDT": {EXIT_HOUR * 1000: price} for coin, price in prices.items()}
+
+
+CLOSES = hourly_closes(BTC=104.0, ETH=10.6, SOL=1.0)
+
+
+@pytest.mark.parametrize("now", [
+    SAVED + HOUR,
+    SAVED + LEARNING_INTERVAL_SECONDS - 1,
+    SAVED + LEARNING_INTERVAL_SECONDS,  # at the mark, but its candle is still open
+    EXIT_HOUR + HOUR - 1,
+])
+def test_a_record_inside_the_learning_interval_is_skipped(now):
+    # The run-to-run evaluation is not a substitute, and a price must not leak in early
+    record = saved_record(evaluated=True, performance={"ETHUSDT": 0.5, "SOLUSDT": 0.5}, btc_return=0.0)
+    assert learning_price_ranges([record], now) == {}
+    assert fixed_interval_returns([record], CLOSES, now) == []
+
+
+@pytest.mark.parametrize("now", [EXIT_HOUR + HOUR, SAVED + 25 * 24 * HOUR])
+@pytest.mark.parametrize("evaluation", [
+    {"evaluated": False},
+    {"evaluated": True, "performance": {"ETHUSDT": -0.5, "SOLUSDT": 0.5}, "btc_return": 0.2},
+])
+def test_the_learned_return_does_not_depend_on_when_the_next_run_happens(now, evaluation):
+    record = saved_record(**evaluation)
+    span = (EXIT_HOUR * 1000, EXIT_HOUR * 1000)
+    assert learning_price_ranges([record], now) == dict.fromkeys(["BTCUSDT", "ETHUSDT", "SOLUSDT"], span)
+
+    (returns,) = fixed_interval_returns([record], CLOSES, now)
+
+    assert returns["btc_return"] == pytest.approx(0.04)
+    assert returns["performance"] == pytest.approx({"ETHUSDT": 0.06, "SOLUSDT": 0.0})
+    _, breakdowns = load_coin_scores(["ETHUSDT", "SOLUSDT"], [returns])
     assert breakdowns["ETHUSDT"]["history_adjustment"] == pytest.approx(2.0)
+    assert breakdowns["SOLUSDT"]["history_adjustment"] == pytest.approx(-4.0)
 
 
-def test_coins_without_a_price_do_not_feed_the_history_adjustment():
+def test_learning_price_ranges_span_every_record_of_a_coin():
+    later = saved_record(timestamp=SAVED + 5 * HOUR, portfolio=["ETHUSDT"])
+    ranges = learning_price_ranges([later, saved_record()], EXIT_HOUR + 6 * HOUR)
+    first, last = EXIT_HOUR * 1000, (EXIT_HOUR + 5 * HOUR) * 1000
+    assert ranges == {"BTCUSDT": (first, last), "ETHUSDT": (first, last), "SOLUSDT": (first, first)}
+
+
+@pytest.mark.parametrize("missing", [{"SOLUSDT": None}, {"SOLUSDT": {}}])
+def test_a_coin_without_an_exit_price_is_skipped_not_counted_as_flat(missing):
+    # None: the request failed. {}: the coin has no candle for that hour.
+    (returns,) = fixed_interval_returns([saved_record()], {**CLOSES, **missing}, EXIT_HOUR + HOUR)
+    assert list(returns["performance"]) == ["ETHUSDT"]
+
+
+def test_a_coin_without_an_entry_price_is_skipped():
+    record = saved_record(entry_prices={"BTCUSDT": 100.0, "ETHUSDT": 10.0, "SOLUSDT": 0.0})
+    (returns,) = fixed_interval_returns([record], CLOSES, EXIT_HOUR + HOUR)
+    assert list(returns["performance"]) == ["ETHUSDT"]
+
+
+@pytest.mark.parametrize("record, closes", [
+    (saved_record(), {**CLOSES, "BTCUSDT": None}),
+    (saved_record(), {}),
+    (saved_record(entry_prices={"ETHUSDT": 10.0, "SOLUSDT": 1.0}), CLOSES),
+])
+def test_a_record_without_both_btc_prices_is_skipped(record, closes):
+    assert fixed_interval_returns([record], closes, EXIT_HOUR + HOUR) == []
+
+
+def test_unpriced_coins_are_listed_by_the_evaluation():
     record = {
         "timestamp": 1,
         "portfolio": ["ETHUSDT", "SOLUSDT", "ADAUSDT", "XRPUSDT", "GONEUSDT"],
@@ -214,11 +285,6 @@ def test_coins_without_a_price_do_not_feed_the_history_adjustment():
 
     assert results[0]["unpriced"] == history[0]["unpriced"] == ["SOLUSDT", "ADAUSDT"]
     assert results[0]["performance"]["SOLUSDT"] == 0.0  # the displayed change is unchanged
-    _, breakdowns = load_coin_scores(record["portfolio"], history)
-    adjustments = {coin: b["history_adjustment"] for coin, b in breakdowns.items()}
-    assert adjustments == pytest.approx(
-        {"ETHUSDT": 2.0, "SOLUSDT": 0.0, "ADAUSDT": 0.0, "XRPUSDT": -4.0, "GONEUSDT": -5.0}
-    )
 
 
 def test_load_coin_scores_empty_universe():

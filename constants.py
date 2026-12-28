@@ -70,8 +70,13 @@ BENCHMARK_SYMBOL = "BTCUSDT"
 # Saved portfolios older than this are dropped from history.json. It is longer than
 # the learning window so `main.py score` can reach SCORE_MIN_RUNS with one run a day (#92).
 HISTORY_TTL_SECONDS = 90 * 24 * 60 * 60  # 90 days
-# Only evaluated records saved within this window feed the history adjustment.
+# Only records saved within this window feed the history adjustment.
 LEARNING_WINDOW_SECONDS = 30 * 24 * 60 * 60  # 30 days
+# The history adjustment uses each record's returns over this fixed time from its save,
+# whenever the next run happens: the close of the hourly candle that contains
+# timestamp + LEARNING_INTERVAL_SECONDS (#108, ADR 016).
+LEARNING_INTERVAL_SECONDS = 7 * 24 * 60 * 60  # 7 days
+LEARNING_KLINE_INTERVAL = "1h"
 
 # Strategy scoring (#86). New history records carry STRATEGY_VERSION; records saved
 # before the tag existed count as UNVERSIONED_STRATEGY. Bump the version whenever the
@@ -79,7 +84,8 @@ LEARNING_WINDOW_SECONDS = 30 * 24 * 60 * 60  # 30 days
 # v2: suspended pairs are left out of the universe (#96).
 # v3: news sentiment knows price words such as "falls" (#99).
 # v4: past picks adjust scores by their return relative to BTC, not the raw change (#104).
-STRATEGY_VERSION = "v4"
+# v5: past picks are compared with BTC over a fixed 7 days, not until the next run (#108).
+STRATEGY_VERSION = "v5"
 UNVERSIONED_STRATEGY = "unversioned"
 # Each portfolio is scored at a fixed horizon from daily klines: the close of the
 # UTC day that contains timestamp + SCORE_HORIZON_SECONDS.

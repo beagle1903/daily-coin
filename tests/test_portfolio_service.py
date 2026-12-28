@@ -3,7 +3,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from constants import MIN_EVALUATION_AGE_SECONDS
+from constants import (
+    LEARNING_INTERVAL_SECONDS,
+    LEARNING_WINDOW_SECONDS,
+    MIN_EVALUATION_AGE_SECONDS,
+)
 from portfolio_service import generate_portfolio
 
 EXPLANATION_KEYS = {
@@ -60,43 +64,74 @@ def test_generate_portfolio_attaches_explanation():
         assert explanation["bucket_rank"] >= 1
 
 
-def test_records_past_the_learning_window_do_not_change_scores():
-    # #92: history is kept for 90 days, but only the last 30 days adjust scores
+LEARNING_MARKET = {
+    "BTCUSDT": {"variance": 0.01, "rsi": 50.0, "macd": 0.0, "signal": 0.0},
+    "SOLUSDT": {"variance": 0.10, "rsi": 50.0, "macd": 0.0, "signal": 0.0},
+}
+
+
+def _learn(age, closes_by_coin):
+    """
+    SOL's history adjustment in a run ``age`` seconds after SOL was saved at 1.0, and
+    the mock of the hourly kline request. The past pick is already evaluated.
+    """
     import time
 
-    from constants import LEARNING_WINDOW_SECONDS
-
-    market_data = {
-        "BTCUSDT": {"variance": 0.01, "rsi": 50.0, "macd": 0.0, "signal": 0.0},
-        "SOLUSDT": {"variance": 0.10, "rsi": 50.0, "macd": 0.0, "signal": 0.0},
+    record = {
+        "timestamp": time.time() - age,
+        "portfolio": ["SOLUSDT", "GONEUSDT"],
+        "entry_prices": {"SOLUSDT": 1.0, "BTCUSDT": 1.0, "GONEUSDT": 1.0},
+        "evaluated": True,
+        "performance": {"SOLUSDT": -0.5},
+        "btc_return": 0.0,
     }
 
-    def evaluated(age):
+    async def hourly_closes(ranges):
         return {
-            "timestamp": time.time() - age,
-            "portfolio": ["SOLUSDT"],
-            "entry_prices": {"SOLUSDT": 1.0},
-            "evaluated": True,
-            "performance": {"SOLUSDT": 0.03},
-            "btc_return": 0.0,
+            coin: None if closes_by_coin[coin] is None else {last: closes_by_coin[coin]}
+            for coin, (_, last) in ranges.items()
         }
 
-    def sol_adjustment(history):
-        with patch("portfolio_service.load_history", return_value=history), \
-             patch("portfolio_service.get_unevaluated_records", return_value=[]), \
-             patch("portfolio_service.get_tradeable_symbols", return_value=list(market_data)), \
-             patch("portfolio_service.get_latest_news", AsyncMock(return_value=[])), \
-             patch("portfolio_service.fetch_all_market_data", AsyncMock(return_value=market_data)), \
-             patch("portfolio_service.get_current_prices", return_value={s: 1.0 for s in market_data}), \
-             patch("portfolio_service.record_run"):
-            result = asyncio.run(
-                generate_portfolio(stable_count=1, volatile_count=1, variance_percentile=50.0)
-            )
-        sol = next(p for p in result["portfolio"] if p["coin"] == "SOLUSDT")
-        return sol["explanation"]["history_adjustment"]
+    fetch = AsyncMock(side_effect=hourly_closes)
+    with patch("portfolio_service.load_history", return_value=[record]), \
+         patch("portfolio_service.get_tradeable_symbols", return_value=list(LEARNING_MARKET)), \
+         patch("portfolio_service.get_latest_news", AsyncMock(return_value=[])), \
+         patch("portfolio_service.fetch_all_market_data", AsyncMock(return_value=LEARNING_MARKET)), \
+         patch("portfolio_service.get_hourly_closes", fetch), \
+         patch("portfolio_service.get_current_prices", return_value={s: 1.0 for s in LEARNING_MARKET}), \
+         patch("portfolio_service.record_run"):
+        result = asyncio.run(
+            generate_portfolio(stable_count=1, volatile_count=1, variance_percentile=50.0)
+        )
+    sol = next(p for p in result["portfolio"] if p["coin"] == "SOLUSDT")
+    return sol["explanation"]["history_adjustment"], fetch
 
-    assert sol_adjustment([evaluated(LEARNING_WINDOW_SECONDS - 3600)]) == pytest.approx(3.0)
-    assert sol_adjustment([evaluated(LEARNING_WINDOW_SECONDS + 3600)]) == 0.0
+
+def test_past_picks_are_learned_over_the_fixed_interval():
+    # #108: the stored run-to-run return (-50%) plays no part
+    prices = {"BTCUSDT": 1.01, "SOLUSDT": 1.04}
+    for age in (LEARNING_INTERVAL_SECONDS + 3600, 3 * LEARNING_INTERVAL_SECONDS):
+        adjustment, fetch = _learn(age, prices)
+        assert adjustment == pytest.approx(3.0)
+        # Only coins of today's universe are requested, in one call
+        assert set(fetch.await_args.args[0]) == {"BTCUSDT", "SOLUSDT"}
+    adjustment, fetch = _learn(LEARNING_INTERVAL_SECONDS - 60, prices)
+    assert adjustment == 0.0
+    fetch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("failed", ["BTCUSDT", "SOLUSDT"])
+def test_a_failed_hourly_request_skips_the_sample(failed):
+    # Counted as 0%, either failure would give a non-zero adjustment here
+    prices = {"BTCUSDT": 1.01, "SOLUSDT": 1.04, failed: None}
+    assert _learn(LEARNING_INTERVAL_SECONDS + 3600, prices)[0] == 0.0
+
+
+def test_records_past_the_learning_window_do_not_change_scores():
+    # #92: history is kept for 90 days, but only the last 30 days adjust scores
+    prices = {"BTCUSDT": 1.0, "SOLUSDT": 1.03}
+    assert _learn(LEARNING_WINDOW_SECONDS - 3600, prices)[0] == pytest.approx(3.0)
+    assert _learn(LEARNING_WINDOW_SECONDS + 3600, prices)[0] == 0.0
 
 
 def _use_history_file(monkeypatch, path, records):

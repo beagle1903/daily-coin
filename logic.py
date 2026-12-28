@@ -9,6 +9,7 @@ from constants import (
     DEFAULT_VOLATILE_COUNT,
     HOLD_WINNER_MIN_RETURN,
     INITIAL_SCORE,
+    LEARNING_INTERVAL_SECONDS,
     LEARNING_WINDOW_SECONDS,
     MACD_ADJUSTMENT,
     MAX_PER_RECORD_ADJUSTMENT,
@@ -21,6 +22,8 @@ from constants import (
     SCORE_FLOOR,
 )
 
+HOUR_SECONDS = 60 * 60
+
 
 def learning_records(history, now, window_seconds=LEARNING_WINDOW_SECONDS):
     """
@@ -31,33 +34,81 @@ def learning_records(history, now, window_seconds=LEARNING_WINDOW_SECONDS):
     return [record for record in history if now - record.get("timestamp", 0) <= window_seconds]
 
 
-def history_samples(universe, history):
+def _learning_exit_hour(record):
+    """UTC open time (s) of the hourly candle whose close ends the learning interval."""
+    return int((record["timestamp"] + LEARNING_INTERVAL_SECONDS) // HOUR_SECONDS) * HOUR_SECONDS
+
+
+def _reached_interval(record, now):
+    return now >= _learning_exit_hour(record) + HOUR_SECONDS
+
+
+def learning_price_ranges(records, now):
+    """
+    {symbol: (first, last)} open times (ms) of the hourly candles needed to measure
+    ``records``: their picks and BTC. Records still inside the interval need none.
+    """
+    hours = {}
+    for record in records:
+        if _reached_interval(record, now):
+            for coin in {BENCHMARK_SYMBOL, *record.get("portfolio", ())}:
+                hours.setdefault(coin, []).append(_learning_exit_hour(record) * 1000)
+    return {coin: (min(h), max(h)) for coin, h in hours.items()}
+
+
+def fixed_interval_returns(records, closes, now):
+    """
+    One ``{"timestamp", "performance", "btc_return"}`` per record: the picks' and
+    BTC's returns from the saved entry price to the end of the fixed learning
+    interval (#108). ``closes`` is {symbol: {hour open time in ms: close}}, with None
+    for a symbol whose request failed.
+
+    A record still inside the interval or without both BTC prices is left out, and so
+    is a coin without both prices: a missing price never counts as a 0% change.
+    """
+    returns = []
+    for record in records:
+        if not _reached_interval(record, now):
+            continue
+        exit_ms = _learning_exit_hour(record) * 1000
+        entry_prices = record.get("entry_prices") or {}
+        changes = {}
+        for coin in {BENCHMARK_SYMBOL, *record.get("portfolio", ())}:
+            entry, exit_price = entry_prices.get(coin), (closes.get(coin) or {}).get(exit_ms)
+            if entry and exit_price:
+                changes[coin] = (exit_price - entry) / entry
+        if BENCHMARK_SYMBOL in changes:
+            returns.append({
+                "timestamp": record["timestamp"],
+                "performance": {c: changes[c] for c in record.get("portfolio", ()) if c in changes},
+                "btc_return": changes[BENCHMARK_SYMBOL],
+            })
+    return returns
+
+
+def history_samples(universe, returns):
     """
     Learning samples per coin of ``universe``: each past pick's return minus BTC's
     over the same interval, in percentage points, capped at MAX_PER_RECORD_ADJUSTMENT.
-    Records without a ``btc_return`` and ``unpriced`` coins are skipped (#104).
+    ``returns`` comes from ``fixed_interval_returns``, not straight from history.
     """
     samples = {coin: [] for coin in universe}
-    for record in history:
-        btc_return = record.get("btc_return")
-        if record.get("evaluated") and "performance" in record and btc_return is not None:
-            unpriced = record.get("unpriced", ())
-            for coin, p_change in record["performance"].items():
-                if coin in samples and coin not in unpriced:
-                    raw = (p_change - btc_return) * 100
-                    capped = max(-MAX_PER_RECORD_ADJUSTMENT, min(MAX_PER_RECORD_ADJUSTMENT, raw))
-                    samples[coin].append(capped)
+    for record in returns:
+        for coin, p_change in record["performance"].items():
+            if coin in samples:
+                raw = (p_change - record["btc_return"]) * 100
+                capped = max(-MAX_PER_RECORD_ADJUSTMENT, min(MAX_PER_RECORD_ADJUSTMENT, raw))
+                samples[coin].append(capped)
     return samples
 
 
-def load_coin_scores(universe, history, sentiment_impacts=None, technical_indicators=None):
+def load_coin_scores(universe, past_returns, sentiment_impacts=None, technical_indicators=None):
     """
     Pure function that calculates heuristic scores for the coin universe.
 
-    The history adjustment is each past pick's return minus BTC's return over the
-    same interval. Records without a ``btc_return`` are skipped, so raw and
-    relative returns are never mixed, and so are a record's ``unpriced`` coins,
-    whose stored 0% change is only a placeholder (#104).
+    The history adjustment is the average of each past pick's return minus BTC's
+    return over the fixed learning interval. ``past_returns`` comes from
+    ``fixed_interval_returns``.
 
     :return: (scores, breakdowns) where scores is dict[str, float] and
              breakdowns is dict[str, dict] of intended score components.
@@ -80,7 +131,7 @@ def load_coin_scores(universe, history, sentiment_impacts=None, technical_indica
         for coin in universe
     }
 
-    for coin, adjustments in history_samples(universe, history).items():
+    for coin, adjustments in history_samples(universe, past_returns).items():
         if adjustments:
             avg_adjustment = sum(adjustments) / len(adjustments)
             breakdowns[coin]["history_adjustment"] = avg_adjustment

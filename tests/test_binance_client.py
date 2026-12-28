@@ -235,3 +235,67 @@ def test_broad_kline_failure_trips_breaker_and_serves_mock(monkeypatch):
     assert binance_client._is_mock_mode_active() is True
     assert binance_client.mock_serve_count() == mock_count + 1
     client.close_connection.assert_called_once()
+
+
+HOUR_MS = 3600 * 1000
+
+
+def _hourly_client(now_ms, failing=()):
+    client = AsyncMock()
+
+    async def get_klines(symbol, interval, startTime, endTime, limit):
+        assert interval == "1h"
+        if symbol in failing:
+            raise RuntimeError("no klines")
+        opens = range(startTime, endTime + 1, HOUR_MS)[:limit]
+        return [[t, 0, 0, 0, str(t / HOUR_MS), 0, t + HOUR_MS - 1] for t in opens if t <= now_ms]
+
+    client.get_klines.side_effect = get_klines
+    return client
+
+
+def _hourly_closes(client, ranges, now_ms):
+    from binance_client import get_hourly_closes
+
+    with patch("binance_client.AsyncClient.create", AsyncMock(return_value=client)), \
+         patch("binance_client._time.time", return_value=now_ms / 1000), \
+         patch("binance_client.asyncio.sleep", AsyncMock()):
+        return asyncio.run(get_hourly_closes(ranges))
+
+
+def test_hourly_closes_page_and_skip_the_open_candle(monkeypatch):
+    _live_binance(monkeypatch)
+    now_ms = 1500 * HOUR_MS + 60_000  # one minute into hour 1500
+    client = _hourly_client(now_ms)
+    ranges = {"BTCUSDT": (0, 1500 * HOUR_MS), "ETHUSDT": (5 * HOUR_MS, 5 * HOUR_MS)}
+
+    closes = _hourly_closes(client, ranges, now_ms)
+
+    assert closes["BTCUSDT"] == {h * HOUR_MS: float(h) for h in range(1500)}
+    assert closes["ETHUSDT"] == {5 * HOUR_MS: 5.0}
+    assert client.get_klines.await_count == 3  # 1501 hours need two pages
+    client.close_connection.assert_awaited_once()
+
+
+def test_a_failed_hourly_request_is_none_and_trips_no_breaker(monkeypatch):
+    binance_client = _live_binance(monkeypatch)
+    client = _hourly_client(10 * HOUR_MS, failing={"ETHUSDT"})
+    ranges = {"BTCUSDT": (0, 0), "ETHUSDT": (0, 0)}
+
+    assert _hourly_closes(client, ranges, 10 * HOUR_MS) == {"BTCUSDT": {0: 0.0}, "ETHUSDT": None}
+    assert client.get_klines.await_count == 4  # ETH is tried three times
+    assert binance_client.MOCK_DATA_UNTIL == 0
+
+
+def test_hourly_closes_without_binance_are_none(monkeypatch):
+    from binance_client import get_hourly_closes
+
+    _live_binance(monkeypatch)
+    create = AsyncMock(side_effect=ConnectionError("down"))
+    with patch("binance_client.AsyncClient.create", create):
+        assert asyncio.run(get_hourly_closes({"BTCUSDT": (0, 0)})) == {"BTCUSDT": None}
+        create.assert_awaited_once()
+        assert asyncio.run(get_hourly_closes({})) == {}
+        monkeypatch.setenv("OFFLINE_MOCK", "true")
+        assert asyncio.run(get_hourly_closes({"BTCUSDT": (0, 0)})) == {"BTCUSDT": None}
+        create.assert_awaited_once()  # neither of the last two connects
