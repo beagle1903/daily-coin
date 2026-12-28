@@ -22,11 +22,13 @@
 - Hold winners (#22): opt-in `hold_winners` setting, CLI `--hold-winners/--no-hold-winners`, dashboard checkbox and "Held" tag, `/run-cli hold|fresh` (ADR 010). Not yet tried on a live Binance run.
 - Daily digest (#23): `main.py digest` for cron/Task Scheduler, plain-text one-pager, exit 0/1, sample schedules in the README (ADR 011). Checked offline (mock run exits 1); a live run was not tried.
 - Midas allowlist (#89): `midas_coins.json` matches the 358 coins on https://www.getmidas.com/canli-kripto/ as of 2026-12-21; it is copied by hand, so recheck it now and then.
-- Strategy score (#86): `main.py score` scores each record at a fixed 7 days vs BTC (daily klines, BTC backfilled), per `strategy_version` (now `v4`, old records `unversioned`) and selection mode (#98), with the fixed verdict bar (ADR 012). Checked offline only (Binance was blocked in the session); a live run on the real history was not tried. #92 raised the history TTL to 90 days so n = 30 is reachable.
+- Strategy score (#86): `main.py score` scores each record at a fixed 7 days vs BTC (daily klines, BTC backfilled), per `strategy_version` (now `v4`, old records `unversioned`) and selection mode (#98), with the fixed verdict bar (ADR 015). Checked offline only (Binance was blocked in the session); a live run on the real history was not tried. #92 raised the history TTL to 90 days so n = 30 is reachable.
 - Coverage gate (#77): CI runs `pytest --cov` and fails below `fail_under` (95) in `pyproject.toml`; measured 96% on app modules (tests excluded). Raise the threshold as coverage grows. Frontend has no tests, so no frontend coverage.
 
 ## Open work
-See GitHub Issues. Epic #106 (self-learning loop) comes first: #107 (replay), then #108, #109, #110 and #116, merged back to back as one `v5` with no runs in between. Standalone: #111 to #115. Icebox: #13 (see AGENTS.md).
+See GitHub Issues. Epic #106 (self-learning loop) comes first: #107 (replay), then #108, #109, #110 and #116, merged back to back as one `v5` with no runs in between. Standalone: #111, #113, #114, #115. Icebox: #13 (see AGENTS.md).
 
 ## Last session
-#107 on branch `issue-107-learning-replay`: `main.py replay` (`replay.py`) checks whether the history adjustment predicted later returns; read-only, picks unchanged, `STRATEGY_VERSION` stays `v4`. Baseline on the saved history (2026-12-27): mean rank correlation +0.05 at 1 day (28 runs, 9 separate) and +0.10 at 7 days (16 runs, only 2 separate); the `shrunk` variant gives +0.05 and +0.13. Too few separate 7-day periods to conclude anything yet.
+#112 on branch `issue-112-stricter-score-verdict`: `main.py score` counts one run per UTC day and `pass` needs the mean excess to clear 2 overlap-corrected standard errors (ADR 015, chosen from simulations, not from the saved scores). Picks unchanged, `STRATEGY_VERSION` stays `v4`. Not run against live Binance.
+
+#107 baseline (`main.py replay`, 2026-12-27): mean rank correlation +0.05 at 1 day (28 runs, 9 separate) and +0.10 at 7 days (16 runs, only 2 separate); the `shrunk` variant gives +0.05 and +0.13. Too few separate 7-day periods to conclude anything yet.

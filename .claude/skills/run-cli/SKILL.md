@@ -50,7 +50,7 @@ Below, `main.py run` stands for the command with the flags chosen here.
 
 ## Score only (`score`)
 
-Run `main.py score`. It reads `history.json`, writes nothing and needs Binance (exit code 1 without it). Show the table (version, mode, scored runs, mean excess vs BTC, beat BTC, date range, pending, no price) and the verdict per mode. Say when a verdict is `insufficient_data` and how many scored runs are missing, and do not name a winner until both modes of the current version have a verdict other than that.
+Run `main.py score`. It reads `history.json`, writes nothing and needs Binance (exit code 1 without it). Show the table (version, mode, scored runs, mean excess vs BTC, margin, beat BTC, date range, pending, no price) and the verdict per mode. Say when a verdict is `insufficient_data` and how many scored runs are missing (at most one per UTC day counts), that `flag` means not shown to beat BTC rather than worse than BTC, and do not name a winner until both modes of the current version have a verdict other than that.
 
 ## Data source (say which one was used)
 

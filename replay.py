@@ -16,8 +16,8 @@ from constants import (
     REPLAY_HORIZONS_SECONDS,
     REPLAY_MAX_CONSECUTIVE_FAILURES,
     REPLAY_MIN_COINS,
+    REPLAY_SAME_RUN_SECONDS,
     REPLAY_SHRINK_SAMPLES,
-    SCORE_SAME_RUN_SECONDS,
 )
 from logic import history_samples, learning_records
 from scoring import DAY_SECONDS, DailyClosesFetcher, PriceFetchError, day_ms
@@ -163,7 +163,7 @@ def replay_history(
     """
     One ReplayScore per horizon and rule, and the symbols whose klines failed.
 
-    Runs within SCORE_SAME_RUN_SECONDS of a kept run are left out as repeats of it.
+    Runs within REPLAY_SAME_RUN_SECONDS of a kept run are left out as repeats of it.
     Returns are not taken relative to BTC: within one run that subtracts the same
     number from every coin, so the ranks do not change.
 
@@ -171,7 +171,7 @@ def replay_history(
     """
     rules = RULES if rules is None else rules
     records = [r for r in history if r.get("timestamp") and r.get("entry_prices")]
-    kept = set(_spaced([r["timestamp"] for r in records], SCORE_SAME_RUN_SECONDS))
+    kept = set(_spaced([r["timestamp"] for r in records], REPLAY_SAME_RUN_SECONDS))
     runs = []  # (timestamp, entry prices, adjustments by rule)
     for record in records:
         timestamp = record["timestamp"]

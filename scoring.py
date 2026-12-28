@@ -5,15 +5,16 @@ Binance daily klines, independent of when the app happens to run. Nothing is
 written back to history.
 """
 from dataclasses import dataclass
-from statistics import mean
+from math import sqrt
+from statistics import mean, pvariance
 from typing import Any, Callable, Dict, List, Optional
 
 from constants import (
     BENCHMARK_SYMBOL,
     SCORE_HORIZON_SECONDS,
+    SCORE_MARGIN_ERRORS,
     SCORE_MIN_BEAT_RATE,
     SCORE_MIN_RUNS,
-    SCORE_SAME_RUN_SECONDS,
     SELECTION_MODES,
     STRATEGY_VERSION,
     UNVERSIONED_STRATEGY,
@@ -34,7 +35,7 @@ class PriceFetchError(RuntimeError):
 class VersionScore:
     version: str
     mode: str  # one of SELECTION_MODES
-    returns: List[tuple]  # (timestamp, portfolio_return, btc_return), one per run
+    returns: List[tuple]  # (timestamp, portfolio_return, btc_return), one per UTC day
     pending: int = 0
     unscorable: int = 0
 
@@ -45,6 +46,17 @@ class VersionScore:
     @property
     def mean_excess(self) -> Optional[float]:
         return mean(p - b for _, p, b in self.returns) if self.returns else None
+
+    @property
+    def margin(self) -> Optional[float]:
+        """What the mean excess must clear: SCORE_MARGIN_ERRORS standard errors."""
+        if self.n < 2:
+            return None
+        overlap = _mean_overlap([t for t, _, _ in self.returns])
+        # Overlapping runs move together, so their spread understates the variance
+        # of one run by the factor (1 - overlap).
+        variance = pvariance([p - b for _, p, b in self.returns]) / (1 - overlap)
+        return SCORE_MARGIN_ERRORS * sqrt(variance * overlap)
 
     @property
     def beat_rate(self) -> Optional[float]:
@@ -61,11 +73,27 @@ class VersionScore:
         return self.returns[-1][0] if self.returns else None
 
 
+def _mean_overlap(timestamps: List[float]) -> float:
+    """
+    Mean share of the holding period that two runs have in common, over all pairs
+    including each run with itself. Its inverse is the effective number of
+    independent runs. ``timestamps`` must be sorted.
+    """
+    periods = [(t, _exit_close(t)) for t in timestamps]
+    total = float(len(periods))
+    for i, (start, end) in enumerate(periods):
+        for later_start, later_end in periods[i + 1:]:
+            if later_start >= end:
+                break
+            total += 2 * (end - later_start) / sqrt((end - start) * (later_end - later_start))
+    return total / len(periods) ** 2
+
+
 def verdict(score: VersionScore) -> str:
     """The fixed bar: insufficient_data below SCORE_MIN_RUNS, then pass or flag."""
     if score.n < SCORE_MIN_RUNS:
         return "insufficient_data"
-    if score.mean_excess > 0 and score.beat_rate >= SCORE_MIN_BEAT_RATE:
+    if score.mean_excess > score.margin and score.beat_rate >= SCORE_MIN_BEAT_RATE:
         return "pass"
     return "flag"
 
@@ -84,10 +112,14 @@ def day_ms(timestamp: float) -> int:
     return int(timestamp // DAY_SECONDS * DAY_SECONDS) * 1000
 
 
+def _exit_close(timestamp: float) -> float:
+    """When the daily candle holding the 7-day mark of a run closes."""
+    return day_ms(timestamp + SCORE_HORIZON_SECONDS) / 1000 + DAY_SECONDS
+
+
 def is_pending(record: Dict[str, Any], now: float) -> bool:
     """True until the daily candle holding the 7-day mark has closed."""
-    exit_day = day_ms(record["timestamp"] + SCORE_HORIZON_SECONDS) / 1000
-    return now < exit_day + DAY_SECONDS
+    return now < _exit_close(record["timestamp"])
 
 
 def _fetch_closes(records: List[Dict[str, Any]], fetch: DailyClosesFetcher) -> Dict[str, Dict[int, float]]:
@@ -139,13 +171,12 @@ def score_record(record: Dict[str, Any], closes: Dict[str, Dict[int, float]]) ->
     return mean(changes), btc_return
 
 
-def _one_per_hour(returns: List[tuple]) -> List[tuple]:
-    """Runs within SCORE_SAME_RUN_SECONDS of a kept run count as that one run."""
-    kept: List[tuple] = []
+def _one_per_day(returns: List[tuple]) -> List[tuple]:
+    """The first scored run of each UTC day; later ones cover almost the same days."""
+    kept: Dict[int, tuple] = {}
     for item in sorted(returns):
-        if not kept or item[0] - kept[-1][0] >= SCORE_SAME_RUN_SECONDS:
-            kept.append(item)
-    return kept
+        kept.setdefault(day_ms(item[0]), item)
+    return list(kept.values())
 
 
 def score_history(
@@ -174,7 +205,7 @@ def score_history(
         else:
             score.returns.append((record["timestamp"], *result))
     for score in scores.values():
-        score.returns = _one_per_hour(score.returns)
+        score.returns = _one_per_day(score.returns)
     return sorted(
         scores.values(),
         key=lambda s: (s.version == STRATEGY_VERSION, s.version, s.mode != "quant"),
