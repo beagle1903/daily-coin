@@ -85,18 +85,21 @@ UNVERSIONED_STRATEGY = "unversioned"
 # UTC day that contains timestamp + SCORE_HORIZON_SECONDS.
 SCORE_HORIZON_SECONDS = 7 * 24 * 60 * 60  # 7 days
 SCORE_KLINE_INTERVAL = "1d"
-# Verdict bar, fixed in advance: fewer scored runs than this is insufficient_data;
-# otherwise pass needs a mean excess return above 0 and a beat rate of at least
-# SCORE_MIN_BEAT_RATE, else flag. Runs within SCORE_SAME_RUN_SECONDS count as one.
+# Verdict bar, fixed in advance (ADR 015): fewer scored runs than this (at most one
+# per UTC day) is insufficient_data; otherwise pass needs a mean excess return more
+# than SCORE_MARGIN_ERRORS standard errors above 0 and a beat rate of at least
+# SCORE_MIN_BEAT_RATE, else flag.
 SCORE_MIN_RUNS = 30
 SCORE_MIN_BEAT_RATE = 0.5
-SCORE_SAME_RUN_SECONDS = 3600
+SCORE_MARGIN_ERRORS = 2.0
 
 # Learning replay (#107): `main.py replay` checks how well the history adjustment
 # predicted the returns over each of these horizons.
 REPLAY_HORIZONS_SECONDS = (24 * 60 * 60, 7 * 24 * 60 * 60)  # 1 day, 7 days
 # A run needs this many coins with an adjustment and a later price to be correlated.
 REPLAY_MIN_COINS = 10
+# Runs this close to a kept run are repeats of it
+REPLAY_SAME_RUN_SECONDS = 3600
 # Longest expected time from the start of a run to its save (an LLM call with retries).
 REPLAY_EVALUATION_MARGIN_SECONDS = 10 * 60
 # This many failed price requests in a row count as an outage and stop the replay.

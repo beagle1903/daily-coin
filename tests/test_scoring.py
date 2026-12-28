@@ -1,4 +1,5 @@
 """Fixed 7-day strategy score vs BTC (#86). Fixed history and klines, no network."""
+import random
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -8,7 +9,7 @@ import binance_client
 from constants import STRATEGY_VERSION
 from history import _new_record
 from main import app, format_scores
-from scoring import DAY_SECONDS, is_pending, score_history, verdict
+from scoring import DAY_SECONDS, VersionScore, is_pending, score_history, verdict
 
 runner = CliRunner()
 
@@ -59,7 +60,7 @@ def as_llm(record, **changes):
     return dict(record, selection={"mode": "llm"}, **changes)
 
 
-def test_insufficient_data_with_backfill_pending_and_same_hour():
+def test_insufficient_data_with_backfill_pending_and_same_day():
     history, closes = build([(0.05, 0.01), (-0.02, 0.01), (0.03, 0.00)])
     # A run 30 minutes after the first one counts as the same run
     duplicate = dict(history[0], timestamp=history[0]["timestamp"] + 1800)
@@ -90,18 +91,20 @@ def test_insufficient_data_with_backfill_pending_and_same_hour():
     assert sorted(calls) == sorted(set(calls))  # one request per symbol
 
 
-def test_pass_needs_positive_mean_and_half_the_runs():
-    history, closes = build([(0.05, 0.01)] * 20 + [(0.0, 0.02)] * 10)
+def test_pass_needs_mean_above_margin_and_half_the_runs():
+    history, closes = build([(0.05, 0.01)] * 25 + [(0.0, 0.02)] * 5)
     current = by_version(score_history(history, fetcher(closes), NOW))[STRATEGY_VERSION]
     assert current.n == 30
-    assert current.mean_excess == pytest.approx(0.02)
-    assert current.beat_rate == pytest.approx(2 / 3)
+    assert current.mean_excess == pytest.approx(0.03)
+    assert 0 < current.margin < 0.03
+    assert current.beat_rate == pytest.approx(5 / 6)
     assert verdict(current) == "pass"
 
 
 @pytest.mark.parametrize("runs, mean_excess, beat_rate", [
     ([(0.01, 0.0)] * 15 + [(0.0, 0.03)] * 15, -0.01, 0.5),  # beats half, mean below 0
     ([(0.10, 0.0)] * 10 + [(0.0, 0.01)] * 20, 0.08 / 3, 1 / 3),  # mean above 0, beats a third
+    ([(0.05, 0.01)] * 20 + [(0.0, 0.02)] * 10, 0.02, 2 / 3),  # above 0, within the margin
 ])
 def test_flag(runs, mean_excess, beat_rate):
     history, closes = build(runs)
@@ -110,6 +113,41 @@ def test_flag(runs, mean_excess, beat_rate):
     assert current.mean_excess == pytest.approx(mean_excess)
     assert current.beat_rate == pytest.approx(beat_rate)
     assert verdict(current) == "flag"
+
+
+def test_margin_grows_with_overlapping_periods():
+    def score(gap_days):
+        return VersionScore("v", "quant", [
+            (BASE + i * gap_days * DAY_SECONDS, 0.03 if i % 2 else -0.01, 0.0) for i in range(30)
+        ])
+    # No overlap: 2 standard errors of 30 separate runs
+    assert score(8).margin == pytest.approx(2 * 0.02 / 29 ** 0.5)
+    assert score(1).margin > 2 * score(8).margin
+    assert VersionScore("v", "quant", [(BASE, 0.01, 0.0)]).margin is None
+
+
+@pytest.mark.parametrize("days", [30, 80])
+def test_no_edge_rarely_passes(days):
+    """ADR 015: daily runs that fully share their moves and have no edge over BTC."""
+    rng = random.Random(112)
+    trials, passed = 1000, 0
+    for _ in range(trials):
+        moves = [rng.gauss(0, 0.02) for _ in range(days + 7)]
+        passed += verdict(VersionScore("v", "quant", [
+            (BASE + i * DAY_SECONDS + 12 * 3600, sum(moves[i:i + 7]), 0.0) for i in range(days)
+        ])) == "pass"
+    assert passed / trials < 0.07
+
+
+def test_runs_on_one_utc_day_count_once():
+    history, closes = build([(0.05, 0.01)] * 15)
+    # Midnight, noon and 23:00 of each day; the first run of the day is the one kept
+    early = [dict(r, timestamp=r["timestamp"] - 12 * 3600) for r in history]
+    late = [dict(r, timestamp=r["timestamp"] + 11 * 3600) for r in history]
+    current = by_version(score_history(late + history + early, fetcher(closes), NOW))[STRATEGY_VERSION]
+    assert current.n == 15
+    assert [t for t, _, _ in current.returns] == [r["timestamp"] for r in early]
+    assert verdict(current) == "insufficient_data"
 
 
 def test_record_without_prices_is_unscorable_and_empty_history_is_insufficient():
@@ -143,11 +181,11 @@ def test_mixed_history_is_scored_per_mode():
     assert [verdict(s) for s in scores[1:]] == ["pass", "insufficient_data"]
 
 
-def test_quant_and_llm_runs_within_one_hour_both_count():
+def test_quant_and_llm_runs_on_one_day_both_count():
     history, closes = build([(0.05, 0.01)])
     ts = history[0]["timestamp"]
     llm = as_llm(history[0], timestamp=ts + 600)
-    llm_again = as_llm(history[0], timestamp=ts + 1200)  # same mode, same hour: one run
+    llm_again = as_llm(history[0], timestamp=ts + 1200)  # same mode, same day: one run
     scores = score_history(history + [llm, llm_again], fetcher(closes), NOW)
     assert [(s.mode, s.n, s.first) for s in scores] == [("quant", 1, ts), ("llm", 1, ts + 600)]
 
@@ -164,14 +202,16 @@ def test_new_records_carry_the_strategy_version():
 
 
 def test_format_scores_rows_and_verdict():
-    history, closes = build([(0.05, 0.01)] * 20 + [(0.0, 0.02)] * 10)
+    history, closes = build([(0.05, 0.01)] * 25 + [(0.0, 0.02)] * 5)
     old, old_closes = build([(0.0, 0.01)], version=None, start_day=40)
     closes["C40USDT"] = old_closes["C40USDT"]
     closes["BTCUSDT"].update(old_closes["BTCUSDT"])
     lines = format_scores(score_history(history + old, fetcher(closes), NOW))
     rows = [line for line in lines if line.startswith((f"{STRATEGY_VERSION} ", "unversioned "))]
-    assert rows[0].split()[:5] == ["unversioned", "quant", "1", "-1.00%", "0%"]
-    assert rows[1].split()[:5] == [STRATEGY_VERSION, "quant", "30", "+2.00%", "67%"]
+    assert rows[0].split()[:6] == ["unversioned", "quant", "1", "-1.00%", "-", "0%"]
+    cells = rows[1].split()
+    assert cells[:4] == [STRATEGY_VERSION, "quant", "30", "+3.00%"]
+    assert 0 < float(cells[4].rstrip("%")) < 3 and cells[5] == "83%"
     assert rows[1].endswith("pass")
     assert rows[2].split()[:3] == [STRATEGY_VERSION, "llm", "0"]
     assert lines[-2].startswith(f"Verdict ({STRATEGY_VERSION} quant): pass")
@@ -181,7 +221,7 @@ def test_format_scores_rows_and_verdict():
 def test_format_scores_insufficient_reason():
     lines = format_scores(score_history([], fetcher({}), NOW))
     assert lines[-2:] == [
-        f"Verdict ({STRATEGY_VERSION} {mode}): insufficient_data (n=0 < 30 seven-day scores)"
+        f"Verdict ({STRATEGY_VERSION} {mode}): insufficient_data (n=0 < 30 seven-day scores, one per UTC day)"
         for mode in ("quant", "llm")
     ]
     assert "flag" in format_scores(score_history(*_flag_args()))[-2]
