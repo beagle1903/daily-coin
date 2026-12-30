@@ -119,10 +119,17 @@ def test_analyze_news_impact_bearish():
     ("Solana plunges to a six-month low", "SOLUSDT", "Bearish"),
     ("Ethereum surges past $3,000", "ETHUSDT", "Bullish"),
     ("Cardano climbs for a third day", "ADAUSDT", "Bullish"),
+    ("Solana lender Save to shut down after exploit, citing AI security risks", "SOLUSDT", "Bearish"),
+    ("Crypto exchange Brasil Bitcoin halts operations after suspected $6.7M hack", "BTCUSDT", "Bearish"),
+    ("Exchange to delist Cardano", "ADAUSDT", "Bearish"),
 ])
-def test_price_move_headlines_get_the_right_direction(headline, coin, sentiment):
+def test_headlines_get_the_right_direction(headline, coin, sentiment):
     impacts = analyze_news_impact([{"title": headline}], ["XRPUSDT"])
     assert [(i["coin"], i["sentiment"]) for i in impacts] == [(coin, sentiment)]
+
+
+def test_security_alone_is_neutral():
+    assert analyze_news_impact([{"title": "Ethereum security update"}]) == []
 
 
 def test_analyze_news_impact_no_keywords():
