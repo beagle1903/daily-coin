@@ -242,6 +242,16 @@ def calculate_macd(closes):
     signal_series = ema(valid_macd, MACD_SIGNAL)
     return float(macd_series[-1]), float(signal_series[-1])
 
+async def _connect(max_retries):
+    """An async client. Opening one pings Binance, so a dropped connection is retried (#124)."""
+    for attempt in range(max_retries):
+        try:
+            return await AsyncClient.create(api_key=BINANCE_API_KEY, api_secret=BINANCE_API_SECRET)
+        except Exception:
+            if attempt == max_retries - 1:
+                raise
+            await asyncio.sleep(1)
+
 async def _get_klines(client, sem, symbol, max_retries, **params):
     """Klines of one symbol, or None when every attempt failed (logged)."""
     for attempt in range(max_retries):
@@ -278,7 +288,7 @@ async def get_hourly_closes(ranges, max_retries=3):
     page_ms = HOURLY_PAGE_CANDLES * 3600 * 1000
     client = None
     try:
-        client = await AsyncClient.create(api_key=BINANCE_API_KEY, api_secret=BINANCE_API_SECRET)
+        client = await _connect(max_retries)
         sem = asyncio.Semaphore(SEMAPHORE_LIMIT)
 
         async def fetch(symbol, start_ms, end_ms):
@@ -318,7 +328,7 @@ async def fetch_all_market_data(symbols, max_retries=3):
     if not _is_mock_mode_active():
         client = None
         try:
-            client = await AsyncClient.create(api_key=BINANCE_API_KEY, api_secret=BINANCE_API_SECRET)
+            client = await _connect(max_retries)
             sem = asyncio.Semaphore(SEMAPHORE_LIMIT)
 
             async def fetch_with_semaphore(symbol):

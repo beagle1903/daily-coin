@@ -292,10 +292,44 @@ def test_hourly_closes_without_binance_are_none(monkeypatch):
 
     _live_binance(monkeypatch)
     create = AsyncMock(side_effect=ConnectionError("down"))
-    with patch("binance_client.AsyncClient.create", create):
+    with patch("binance_client.AsyncClient.create", create), \
+         patch("binance_client.asyncio.sleep", AsyncMock()):
         assert asyncio.run(get_hourly_closes({"BTCUSDT": (0, 0)})) == {"BTCUSDT": None}
-        create.assert_awaited_once()
+        assert create.await_count == 3
         assert asyncio.run(get_hourly_closes({})) == {}
         monkeypatch.setenv("OFFLINE_MOCK", "true")
         assert asyncio.run(get_hourly_closes({"BTCUSDT": (0, 0)})) == {"BTCUSDT": None}
-        create.assert_awaited_once()  # neither of the last two connects
+        assert create.await_count == 3  # neither of the last two connects
+
+
+def test_hourly_closes_retry_a_dropped_connection(monkeypatch):
+    from binance_client import get_hourly_closes
+
+    _live_binance(monkeypatch)
+    client = _hourly_client(10 * HOUR_MS)
+    create = AsyncMock(side_effect=[ConnectionError("dropped"), client])
+    with patch("binance_client.AsyncClient.create", create), \
+         patch("binance_client.asyncio.sleep", AsyncMock()):
+        assert asyncio.run(get_hourly_closes({"BTCUSDT": (0, 0)})) == {"BTCUSDT": {0: 0.0}}
+    client.close_connection.assert_awaited_once()
+
+
+def test_market_data_retries_a_dropped_connection(monkeypatch):
+    binance_client = _live_binance(monkeypatch)
+    create = AsyncMock(side_effect=[ConnectionError("dropped"), _kline_client()])
+    with patch.dict(binance_client._cache, {}, clear=True), \
+         patch("binance_client.AsyncClient.create", create), \
+         patch("binance_client.asyncio.sleep", AsyncMock()):
+        assert set(asyncio.run(fetch_all_market_data(["BTCUSDT"]))) == {"BTCUSDT"}
+    assert binance_client._is_mock_mode_active() is False
+
+
+def test_market_data_trips_the_breaker_when_every_connection_fails(monkeypatch):
+    binance_client = _live_binance(monkeypatch)
+    create = AsyncMock(side_effect=ConnectionError("down"))
+    with patch.dict(binance_client._cache, {}, clear=True), \
+         patch("binance_client.AsyncClient.create", create), \
+         patch("binance_client.asyncio.sleep", AsyncMock()):
+        asyncio.run(fetch_all_market_data(["BTCUSDT"]))
+    assert create.await_count == 3
+    assert binance_client._is_mock_mode_active() is True

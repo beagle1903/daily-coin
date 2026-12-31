@@ -26,7 +26,7 @@
 - Coverage gate (#77): CI runs `pytest --cov` and fails below `fail_under` (95) in `pyproject.toml`; measured 96% on app modules (tests excluded). Raise the threshold as coverage grows. Frontend has no tests, so no frontend coverage.
 
 ## Open work
-See GitHub Issues. Epic #106 (self-learning loop) comes first: #107 (replay) is done; #108 is merged; #109, #110, #116 and #122 belong to the same `v5`, so merge them before recording any run. For #109: 59% of the 7-day samples are at the ±5 cap. For #116: a suspended pair has no candle at the 7-day mark, so its sample is already skipped. Standalone: #111, #113, #114, #115. Icebox: #13 (see AGENTS.md).
+See GitHub Issues. Epic #106 (self-learning loop) comes first: #107 (replay) is done; #108 is merged; #109, #110, #116 and #122 were planned for the same `v5`, but `v5` runs are now recorded (see Last session). For #109: 59% of the 7-day samples are at the ±5 cap. For #116: a suspended pair has no candle at the 7-day mark, so its sample is already skipped. Standalone: #111, #113, #114, #115. Icebox: #13 (see AGENTS.md).
 
 ## Last session
-#122 on branch `issue-122-hack-shutdown-sentiment`: `VADER_CRYPTO_LEXICON` now knows hack, theft, shutdown, halt and delisting words, and "security" is neutral. It changes scores but keeps `STRATEGY_VERSION` at `v5`, so merge it before any `v5` run is recorded. If a `v5` run was recorded first, bump the version instead. #108 (PR #119) was merged on 2026-12-28; `run` and `digest` have not been tried live on `v5` yet.
+#124 on branch `issue-124-retry-binance-connection`: `binance_client._connect` retries opening the async client, so one dropped connection no longer removes the past-pick adjustments or trips the breaker. `v5` was run live on 2026-12-31 and its records are in the local `history.json`; the two LLM records from that session have no past-pick adjustments. #109, #110 and #116 therefore need a version bump if they change scores.
