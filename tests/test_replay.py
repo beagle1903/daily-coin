@@ -6,9 +6,9 @@ import pytest
 from typer.testing import CliRunner
 
 from constants import LEARNING_INTERVAL_SECONDS, REPLAY_EVALUATION_MARGIN_SECONDS
-from logic import learning_price_ranges, load_coin_scores
+from logic import history_adjustments, learning_price_ranges, load_coin_scores
 from main import app, format_replay
-from replay import current_rule, known_returns, rank_correlation, replay_history, shrunk_rule
+from replay import RULES, known_returns, plain_rule, rank_correlation, replay_history
 from scoring import DAY_SECONDS, PriceFetchError, day_ms
 
 runner = CliRunner()
@@ -89,7 +89,7 @@ def test_replay_correlates_the_adjustment_with_later_returns(sign):
     history, closes = two_runs(sign)
     before = copy.deepcopy(history)
     scores, failed = replay_history(history, fetcher(closes), hourly(history), NOW, horizons=(DAY,))
-    assert [s.rule for s in scores] == ["current", "shrunk"]
+    assert [s.rule for s in scores] == ["current", "plain"]
     for score in scores:
         assert score.n == score.independent == 1
         assert score.mean_correlation == pytest.approx(sign)
@@ -124,29 +124,32 @@ def test_records_past_the_learning_window_are_not_used():
 
 def test_current_rule_is_the_adjustment_the_picker_uses():
     returns = [
-        {"performance": {COINS[0]: 0.03, COINS[1]: 0.2}, "btc_return": 0.01},
-        {"performance": {COINS[0]: -0.02}, "btc_return": 0.01},
+        {"timestamp": BASE, "performance": {COINS[0]: 0.03, COINS[1]: 0.2}, "btc_return": 0.01},
+        {"timestamp": BASE + 60, "performance": {COINS[0]: 0.04}, "btc_return": 0.01},
+        {"timestamp": BASE + DAY, "performance": {COINS[0]: -0.02}, "btc_return": 0.01},
     ]
     _, breakdowns = load_coin_scores(COINS, returns)
-    rule = current_rule(COINS, returns)
+    rule = RULES["current"](COINS, returns)
     assert set(rule) == {COINS[0], COINS[1]}
     for coin in COINS:
         assert rule.get(coin, 0.0) == pytest.approx(breakdowns[coin]["history_adjustment"])
 
 
-def test_shrunk_rule_trusts_many_samples_more():
-    one = shrunk_rule(COINS, [{"performance": {COINS[0]: 0.03}, "btc_return": 0.0}])
-    many = shrunk_rule(COINS, [{"performance": {COINS[0]: 0.03}, "btc_return": 0.0}] * 8)
-    assert one[COINS[0]] == pytest.approx(1.0)
-    assert many[COINS[0]] == pytest.approx(2.4)
+def test_plain_rule_ignores_how_many_samples_there_are():
+    returns = [
+        {"timestamp": BASE + i * DAY, "performance": {COINS[0]: 0.03}, "btc_return": 0.0}
+        for i in range(8)
+    ]
+    assert plain_rule(COINS, returns[:1]) == {COINS[0]: pytest.approx(3.0)}
+    assert plain_rule(COINS, returns) == {COINS[0]: pytest.approx(3.0)}
 
 
 def test_a_proposed_rule_is_replayed_on_the_same_runs():
     history, closes = two_runs()
     rules = {
-        "current": current_rule,
+        "current": history_adjustments,
         "inverted": lambda universe, returns: {
-            c: -a for c, a in current_rule(universe, returns).items()
+            c: -a for c, a in history_adjustments(universe, returns).items()
         },
     }
     scores, _ = replay_history(history, fetcher(closes), hourly(history), NOW, rules, (DAY,))
@@ -236,8 +239,8 @@ def test_replay_command_prints_a_row_per_horizon_and_rule():
     assert outcome.exit_code == 0
     rows = [line.split() for line in outcome.output.splitlines() if " d  " in line]
     assert [row[:4] for row in rows] == [
-        ["1", "d", "current", "1"], ["1", "d", "shrunk", "1"],
-        ["7", "d", "current", "0"], ["7", "d", "shrunk", "0"],
+        ["1", "d", "current", "1"], ["1", "d", "plain", "1"],
+        ["7", "d", "current", "0"], ["7", "d", "plain", "0"],
     ]
     assert "+1.000" in outcome.output
     assert "not independent samples" in outcome.output

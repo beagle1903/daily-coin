@@ -5,7 +5,7 @@
 ## Current Status
 - CLI (`main.py`), shared portfolio service, FastAPI backend (`server.py`), and Vite + React dashboard (`frontend/`) are implemented.
 - The 2026-08 code review (`reviews/`, removed in #44) is fully addressed; remaining work is in GitHub issues, not local task files.
-- History TTL is 90 days (`HISTORY_TTL_SECONDS`); the learning loop uses only the last 30 days (`LEARNING_WINDOW_SECONDS`, #92, ADR 013) and each pick's return over a fixed 7 days (`LEARNING_INTERVAL_SECONDS`, #108, ADR 016). Default portfolio size is 3 stable + 6 volatile.
+- History TTL is 90 days (`HISTORY_TTL_SECONDS`); the learning loop uses only the last 30 days (`LEARNING_WINDOW_SECONDS`, #92, ADR 013) and each pick's return over a fixed 7 days (`LEARNING_INTERVAL_SECONDS`, #108, ADR 016), shrunk for coins with few samples (#109, ADR 017). Default portfolio size is 3 stable + 6 volatile.
 - GitHub Actions CI (`.github/workflows/ci.yml`) runs ruff and pytest on Python 3.12 (backend job), plus frontend lint and build on Node 22, on PRs and pushes to `main`.
 - Local Docker workspace and the VS Code dev container are on `main`; the Cursor Cloud Agent config (`.cursor/`) was removed in #40.
 - Portfolio query/settings counts are bounded (`gt=0`, `le=PORTFOLIO_COUNT_MAX`) from #12.
@@ -22,11 +22,11 @@
 - Hold winners (#22): opt-in `hold_winners` setting, CLI `--hold-winners/--no-hold-winners`, dashboard checkbox and "Held" tag, `/run-cli hold|fresh` (ADR 010). Not yet tried on a live Binance run.
 - Daily digest (#23): `main.py digest` for cron/Task Scheduler, plain-text one-pager, exit 0/1, sample schedules in the README (ADR 011). Checked offline (mock run exits 1); a live run was not tried.
 - Midas allowlist (#89): `midas_coins.json` matches the 358 coins on https://www.getmidas.com/canli-kripto/ as of 2026-12-21; it is copied by hand, so recheck it now and then.
-- Strategy score (#86): `main.py score` scores each record at a fixed 7 days vs BTC (daily klines, BTC backfilled), per `strategy_version` (now `v5`, old records `unversioned`) and selection mode (#98), with the fixed verdict bar (ADR 015). Checked offline only (Binance was blocked in the session); a live run on the real history was not tried. #92 raised the history TTL to 90 days so n = 30 is reachable.
+- Strategy score (#86): `main.py score` scores each record at a fixed 7 days vs BTC (daily klines, BTC backfilled), per `strategy_version` (now `v6`, old records `unversioned`) and selection mode (#98), with the fixed verdict bar (ADR 015). Checked offline only (Binance was blocked in the session); a live run on the real history was not tried. #92 raised the history TTL to 90 days so n = 30 is reachable.
 - Coverage gate (#77): CI runs `pytest --cov` and fails below `fail_under` (95) in `pyproject.toml`; measured 96% on app modules (tests excluded). Raise the threshold as coverage grows. Frontend has no tests, so no frontend coverage.
 
 ## Open work
-See GitHub Issues. Epic #106 (self-learning loop) comes first: #107 (replay) is done; #108 is merged; #109, #110, #116 and #122 were planned for the same `v5`, but `v5` runs are now recorded (see Last session). For #109: 59% of the 7-day samples are at the ±5 cap. For #116: a suspended pair has no candle at the 7-day mark, so its sample is already skipped. Standalone: #111, #113, #114, #115. Icebox: #13 (see AGENTS.md).
+See GitHub Issues. Epic #106 (self-learning loop) comes first: #107, #108, #112 and #122 are merged, and `v5` is closed with #108 and #122. The remaining pick-changing tickets, #109, #116 and possibly #110, ship together as `v6`: hold their PRs until all are ready, then merge them back to back with no app runs in between. For #116: a suspended pair has no candle at the 7-day mark, so its sample is already skipped. Standalone: #111, #113, #114, #115. Icebox: #13 (see AGENTS.md).
 
 ## Last session
-#124 on branch `issue-124-retry-binance-connection`: `binance_client._connect` retries opening the async client, so one dropped connection no longer removes the past-pick adjustments or trips the breaker. `v5` was run live on 2026-12-31 and its records are in the local `history.json`; the two LLM records from that session have no past-pick adjustments. #109, #110 and #116 therefore need a version bump if they change scores.
+#109 on branch `issue-109-shrink-small-samples`: the history adjustment is pulled towards 0 for coins with few samples, same-hour runs count once, the ±5 cap stays, `STRATEGY_VERSION` is `v6` (ADR 017). Do not merge it alone (see Open work). The replay did not show that shrinking helps; the choice rests on reasoning, so repeat the replay when there is more history. No live `v6` run was made.
