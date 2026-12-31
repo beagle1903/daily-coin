@@ -84,7 +84,8 @@ LEARNING_KLINE_INTERVAL = "1h"
 # v2: suspended pairs are left out of the universe (#96).
 # v3: news sentiment knows price words such as "falls" (#99).
 # v4: past picks adjust scores by their return relative to BTC, not the raw change (#104).
-# v5: past picks are compared with BTC over a fixed 7 days, not until the next run (#108).
+# v5: past picks are compared with BTC over a fixed 7 days, not until the next run (#108);
+#     news sentiment knows hack and shutdown words (#122).
 STRATEGY_VERSION = "v5"
 UNVERSIONED_STRATEGY = "unversioned"
 # Each portfolio is scored at a fixed horizon from daily klines: the close of the
@@ -152,6 +153,20 @@ VADER_CRYPTO_LEXICON = {
         1.5,
     ),
     **dict.fromkeys("surge surges surged surging soar soars soared soaring".split(), 2.0),
+    # Hacks and shutdowns (#122). "breaches" and "breached" are left out: they are also
+    # used for price levels ("Bitcoin breaches $50K").
+    **dict.fromkeys(
+        "exploit exploits exploited exploiting hacks hacked hacker hackers hacking "
+        "breach theft thefts stolen".split(),
+        -2.5,
+    ),
+    **dict.fromkeys(
+        "shut shuts shutting shutdown shutter shutters shuttered halt halts halted halting "
+        "delist delists delisted delisting".split(),
+        -1.5,
+    ),
+    # "security risks" is not good news; VADER rates "security" +1.4 (#122)
+    "security": 0.0,
 }
 
 # LLM selection mode (opt-in; the default mode is "quant")
