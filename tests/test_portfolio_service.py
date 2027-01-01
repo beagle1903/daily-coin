@@ -112,7 +112,7 @@ def test_past_picks_are_learned_over_the_fixed_interval():
     prices = {"BTCUSDT": 1.01, "SOLUSDT": 1.04}
     for age in (LEARNING_INTERVAL_SECONDS + 3600, 3 * LEARNING_INTERVAL_SECONDS):
         adjustment, fetch = _learn(age, prices)
-        assert adjustment == pytest.approx(3.0)
+        assert adjustment == pytest.approx(1.0)  # one sample of +3 counts for a third (#109)
         # Only coins of today's universe are requested, in one call
         assert set(fetch.await_args.args[0]) == {"BTCUSDT", "SOLUSDT"}
     adjustment, fetch = _learn(LEARNING_INTERVAL_SECONDS - 60, prices)
@@ -130,7 +130,7 @@ def test_a_failed_hourly_request_skips_the_sample(failed):
 def test_records_past_the_learning_window_do_not_change_scores():
     # #92: history is kept for 90 days, but only the last 30 days adjust scores
     prices = {"BTCUSDT": 1.0, "SOLUSDT": 1.03}
-    assert _learn(LEARNING_WINDOW_SECONDS - 3600, prices)[0] == pytest.approx(3.0)
+    assert _learn(LEARNING_WINDOW_SECONDS - 3600, prices)[0] == pytest.approx(1.0)
     assert _learn(LEARNING_WINDOW_SECONDS + 3600, prices)[0] == 0.0
 
 

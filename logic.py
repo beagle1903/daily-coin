@@ -10,6 +10,7 @@ from constants import (
     HOLD_WINNER_MIN_RETURN,
     INITIAL_SCORE,
     LEARNING_INTERVAL_SECONDS,
+    LEARNING_SHRINK_SAMPLES,
     LEARNING_WINDOW_SECONDS,
     MACD_ADJUSTMENT,
     MAX_PER_RECORD_ADJUSTMENT,
@@ -18,6 +19,7 @@ from constants import (
     RSI_NEUTRAL,
     RSI_OVERBOUGHT,
     RSI_OVERSOLD,
+    SAME_RUN_SECONDS,
     SCORE_CEILING,
     SCORE_FLOOR,
 )
@@ -91,24 +93,40 @@ def history_samples(universe, returns):
     Learning samples per coin of ``universe``: each past pick's return minus BTC's
     over the same interval, in percentage points, capped at MAX_PER_RECORD_ADJUSTMENT.
     ``returns`` comes from ``fixed_interval_returns``, not straight from history.
+
+    A coin's sample less than SAME_RUN_SECONDS after its last counted one is left out:
+    a quant and an LLM run made together measure almost the same interval (#109).
     """
     samples = {coin: [] for coin in universe}
-    for record in returns:
+    counted_at = {}
+    for record in sorted(returns, key=lambda r: r["timestamp"]):
+        timestamp = record["timestamp"]
         for coin, p_change in record["performance"].items():
-            if coin in samples:
+            if coin in samples and timestamp - counted_at.get(coin, float("-inf")) >= SAME_RUN_SECONDS:
+                counted_at[coin] = timestamp
                 raw = (p_change - record["btc_return"]) * 100
                 capped = max(-MAX_PER_RECORD_ADJUSTMENT, min(MAX_PER_RECORD_ADJUSTMENT, raw))
                 samples[coin].append(capped)
     return samples
 
 
+def history_adjustments(universe, returns):
+    """
+    {coin: adjustment} for the coins of ``universe`` that have learning samples: their
+    average, pulled towards 0 when there are few (LEARNING_SHRINK_SAMPLES, #109).
+    """
+    return {
+        coin: sum(samples) / (len(samples) + LEARNING_SHRINK_SAMPLES)
+        for coin, samples in history_samples(universe, returns).items() if samples
+    }
+
+
 def load_coin_scores(universe, past_returns, sentiment_impacts=None, technical_indicators=None):
     """
     Pure function that calculates heuristic scores for the coin universe.
 
-    The history adjustment is the average of each past pick's return minus BTC's
-    return over the fixed learning interval. ``past_returns`` comes from
-    ``fixed_interval_returns``.
+    The history adjustment comes from ``history_adjustments``, and ``past_returns``
+    from ``fixed_interval_returns``.
 
     :return: (scores, breakdowns) where scores is dict[str, float] and
              breakdowns is dict[str, dict] of intended score components.
@@ -131,11 +149,9 @@ def load_coin_scores(universe, past_returns, sentiment_impacts=None, technical_i
         for coin in universe
     }
 
-    for coin, adjustments in history_samples(universe, past_returns).items():
-        if adjustments:
-            avg_adjustment = sum(adjustments) / len(adjustments)
-            breakdowns[coin]["history_adjustment"] = avg_adjustment
-            scores[coin] = max(SCORE_FLOOR, min(SCORE_CEILING, scores[coin] + avg_adjustment))
+    for coin, adjustment in history_adjustments(universe, past_returns).items():
+        breakdowns[coin]["history_adjustment"] = adjustment
+        scores[coin] = max(SCORE_FLOOR, min(SCORE_CEILING, scores[coin] + adjustment))
 
     if sentiment_impacts:
         for impact in sentiment_impacts:

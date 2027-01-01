@@ -77,6 +77,12 @@ LEARNING_WINDOW_SECONDS = 30 * 24 * 60 * 60  # 30 days
 # timestamp + LEARNING_INTERVAL_SECONDS (#108, ADR 016).
 LEARNING_INTERVAL_SECONDS = 7 * 24 * 60 * 60  # 7 days
 LEARNING_KLINE_INTERVAL = "1h"
+# Runs less than this apart (for example a quant and an LLM run) are repeats: a coin's
+# samples from them count as one, and the replay leaves the later run out.
+SAME_RUN_SECONDS = 3600
+# The history adjustment is a coin's summed samples divided by their count plus this, so
+# few samples pull it towards 0: one sample counts for a third, ten for 83% (#109, ADR 017).
+LEARNING_SHRINK_SAMPLES = 2
 
 # Strategy scoring (#86). New history records carry STRATEGY_VERSION; records saved
 # before the tag existed count as UNVERSIONED_STRATEGY. Bump the version whenever the
@@ -86,7 +92,8 @@ LEARNING_KLINE_INTERVAL = "1h"
 # v4: past picks adjust scores by their return relative to BTC, not the raw change (#104).
 # v5: past picks are compared with BTC over a fixed 7 days, not until the next run (#108);
 #     news sentiment knows hack and shutdown words (#122).
-STRATEGY_VERSION = "v5"
+# v6: few past results adjust a score less, and same-hour runs count once (#109).
+STRATEGY_VERSION = "v6"
 UNVERSIONED_STRATEGY = "unversioned"
 # Each portfolio is scored at a fixed horizon from daily klines: the close of the
 # UTC day that contains timestamp + SCORE_HORIZON_SECONDS.
@@ -105,18 +112,15 @@ SCORE_MARGIN_ERRORS = 2.0
 REPLAY_HORIZONS_SECONDS = (24 * 60 * 60, 7 * 24 * 60 * 60)  # 1 day, 7 days
 # A run needs this many coins with an adjustment and a later price to be correlated.
 REPLAY_MIN_COINS = 10
-# Runs this close to a kept run are repeats of it
-REPLAY_SAME_RUN_SECONDS = 3600
 # Longest expected time from the start of a run to its save (an LLM call with retries).
 REPLAY_EVALUATION_MARGIN_SECONDS = 10 * 60
 # This many failed price requests in a row count as an outage and stop the replay.
 REPLAY_MAX_CONSECUTIVE_FAILURES = 5
-# The "shrunk" variant divides a coin's summed samples by their count plus this.
-REPLAY_SHRINK_SAMPLES = 2
 
 # Scoring Parameters
 SCORE_FLOOR = 1.0
 SCORE_CEILING = 30.0
+# Cap on one past result, before the average is shrunk (LEARNING_SHRINK_SAMPLES)
 MAX_PER_RECORD_ADJUSTMENT = 5.0
 INITIAL_SCORE = 10.0
 

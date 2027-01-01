@@ -68,7 +68,7 @@
 **Consequences:** About 80 daily runs can be scored at any time; the score is a rolling 90-day view, not all-time. `history.json` and `GET /api/history` grow about threefold (one run a day stays under a few hundred KB).
 
 ## 014 - Past picks are scored relative to BTC
-*The interval is superseded by ADR 016: `btc_return` and `unpriced` no longer feed the adjustment.*
+*The interval is superseded by ADR 016: `btc_return` and `unpriced` no longer feed the adjustment. The plain average is superseded by ADR 017.*
 
 **Context:** The history adjustment used each past pick's raw price change, so a coin that gained 2% while BTC gained 4% still got a bonus. The learning loop partly rewarded a rising market instead of good picks (#104).
 **Decision:** The adjustment per record is `(coin return - btc_return) * 100`, still capped at `MAX_PER_RECORD_ADJUSTMENT` and averaged over the learning window. Records with a missing or null `btc_return` are skipped rather than falling back to raw returns, so the two are never mixed. A coin whose price is missing at evaluation keeps its displayed 0% change but is listed in the record's `unpriced` field and skipped, because the placeholder would otherwise score as the opposite of BTC's move. `STRATEGY_VERSION` is `v4`.
@@ -95,3 +95,30 @@
 **The data does not settle the choice.** 7 days has the highest value in each column, but the columns share the same runs and only 2 to 9 return periods are separate. Correlations of single runs spread by 0.09 to 0.20, more than the gaps between the options, and there is no steady trend from short to long.
 **Decision:** `LEARNING_INTERVAL_SECONDS` is 7 days, because that is the horizon `main.py score` judges the picks on (ADR 012), so the loop now learns from the outcome it is judged by. The replay does not speak against it. Returns run from the saved entry price to the close of the hourly candle that contains the 7-day mark, so the real length is 7 days plus at most an hour (daily closes would add up to a day, depending on the time of the save). They are fetched on each run and not stored. A record whose candle has not closed is skipped; a missing price or a failed request skips the sample, never 0%. The run-to-run evaluation shown to the user and hold winners are unchanged. `STRATEGY_VERSION` is `v5`.
 **Consequences:** No migration, because the entry prices are already saved; records without a BTC entry price are skipped. The loop reacts later: a pick counts from day 7 to day 30, and a new history has no adjustment for its first week. Each run makes about one more kline request per coin; if they all fail, the picks are made without a history adjustment and a warning is logged. At 7 days 59% of samples hit the ±5 cap, so they say little more than "beat BTC" or "did not"; the cap size is left to #109. A plain `main.py replay` with the new rule gives +0.11 at 1 day (39 runs, 11 separate) and +0.18 at 7 days (26 runs, 3 separate), against +0.05 and +0.10 for the old rule on 2026-12-27; these are different runs, so the two are not a clean comparison. Repeat the replay when there is more history.
+
+## 017 - Few samples count less, and same-hour runs count once
+**Context:** The history adjustment was a plain average per coin, so one past result weighed as much as the average of ten, and a quant and an LLM run made minutes apart counted the same coin twice (#109). On the saved history (2026-12-31, 105 records over 39 days) there are 363 samples for 114 coins. 40 coins have only one sample, and 24 samples are same-hour repeats. The replay compared the options below, which were fixed before any result was seen; all of them are listed. K is the number added to the sample count when dividing (0 is the plain average). Each cell is the mean rank correlation with later returns. "History only" ranks the coins that have samples by the history adjustment. "Full score" ranks the whole universe by history + RSI + MACD, rebuilt from 4-hour klines, without news.
+
+| Rule | Average size | History only: 1 day | 3 days | 7 days | Full score: 1 day | 3 days | 7 days |
+|---|---|---|---|---|---|---|---|
+| plain, cap 5 (`v5`) | 2.84 | +0.09 | +0.11 | +0.18 | +0.03 | +0.05 | +0.09 |
+| same-hour runs once, cap 5 | 2.83 | +0.09 | +0.11 | +0.18 | +0.03 | +0.05 | +0.09 |
+| K = 2, cap 5 | 1.25 | +0.08 | +0.10 | +0.18 | -0.00 | +0.03 | +0.05 |
+| both, K = 1, cap 5 | 1.69 | +0.09 | +0.10 | +0.19 | +0.02 | +0.05 | +0.07 |
+| **both, K = 2, cap 5 (`v6`)** | 1.23 | +0.09 | +0.11 | +0.19 | -0.00 | +0.03 | +0.06 |
+| both, K = 4, cap 5 | 0.82 | +0.09 | +0.11 | +0.19 | -0.00 | +0.02 | +0.04 |
+| both, K = 2, cap 2 | 0.57 | +0.08 | +0.10 | +0.17 | -0.01 | +0.02 | +0.04 |
+| both, K = 2, cap 3 | 0.82 | +0.09 | +0.10 | +0.17 | -0.00 | +0.02 | +0.04 |
+| both, K = 2, cap 10 | 2.01 | +0.09 | +0.11 | +0.20 | +0.03 | +0.05 | +0.09 |
+| both, K = 2, no cap | 3.64 | +0.11 | +0.13 | +0.22 | +0.04 | +0.06 | +0.09 |
+
+The columns use 46, 41 and 32 runs, but only 13, 6 and 3 of their return periods are separate. Correlations of single runs spread by 0.08 to 0.20. RSI and MACD alone (average size 1.0) give -0.00, +0.02 and +0.04.
+
+**The replay does not show that shrinking helps.** For the history adjustment alone, the capped options are too close to tell apart. In the full score the options that give history more weight look slightly better, because RSI and MACD predicted almost nothing in these weeks. That is a hint against a smaller adjustment, but it comes from a few overlapping periods, so it is not evidence either.
+**Decision:** The choice rests on reasoning, not on the table.
+- **Shrink:** the adjustment is the sum of a coin's samples divided by their count + `LEARNING_SHRINK_SAMPLES` (2). One result says little about a coin, so it should not move the score as much as ten do. 2 was already the value of the replay's `shrunk` variant (#107). With it, one sample adds at most 1.67, less than RSI (2) and more than MACD (1); two samples reach 2.5 and ten reach 4.17.
+- **Same-hour runs:** a coin's sample less than `SAME_RUN_SECONDS` (1 hour) after its last counted one is left out, so the earlier run counts. The score and the replay already treat such runs as one.
+- **Cap:** `MAX_PER_RECORD_ADJUSTMENT` stays at 5. The adjustment was almost three times the size of RSI and MACD together; shrinking alone brings it to about the same size (1.23 against 1.0), so a lower cap would weaken history twice. 60% of samples are still at the cap (74% would be at 3, 31% at 10). A higher cap would keep more of the size of each result, but it would let one extreme week outweigh RSI (3.33 from one sample at 10), and the hint in its favour is too weak to act on.
+
+`STRATEGY_VERSION` is `v6`.
+**Consequences:** No migration. The picker and the replay share `logic.history_adjustments`; the replay's variant is now `plain`, the average without shrinking. Past picks move the scores less than in `v5`, so picks are closer to random within a bucket. The `v6` count towards `SCORE_MIN_RUNS` starts at zero. Repeat the replay when there is more history: if `plain` or a higher cap is clearly ahead over many separate periods, revisit both values.

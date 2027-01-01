@@ -16,11 +16,11 @@ from constants import (
     REPLAY_HORIZONS_SECONDS,
     REPLAY_MAX_CONSECUTIVE_FAILURES,
     REPLAY_MIN_COINS,
-    REPLAY_SAME_RUN_SECONDS,
-    REPLAY_SHRINK_SAMPLES,
+    SAME_RUN_SECONDS,
 )
 from logic import (
     fixed_interval_returns,
+    history_adjustments,
     history_samples,
     learning_price_ranges,
     learning_records,
@@ -38,21 +38,14 @@ HourlyClosesFetcher = Callable[
 Rule = Callable[[List[str], List[Dict[str, Any]]], Dict[str, float]]
 
 
-def current_rule(universe, returns):
-    """The adjustment the picker uses: the plain average of the capped samples."""
+def plain_rule(universe, returns):
+    """Variant: the plain average, however few samples a coin has."""
     return {c: mean(s) for c, s in history_samples(universe, returns).items() if s}
 
 
-def shrunk_rule(universe, returns):
-    """Variant: the same average, pulled towards 0 when a coin has few samples."""
-    return {
-        c: sum(s) / (len(s) + REPLAY_SHRINK_SAMPLES)
-        for c, s in history_samples(universe, returns).items() if s
-    }
-
-
-# To test another learning rule, add it here; every rule is replayed on the same runs
-RULES: Dict[str, Rule] = {"current": current_rule, "shrunk": shrunk_rule}
+# "current" is the adjustment the picker uses. To test another learning rule, add it
+# here; every rule is replayed on the same runs.
+RULES: Dict[str, Rule] = {"current": history_adjustments, "plain": plain_rule}
 
 
 @dataclass
@@ -170,7 +163,7 @@ def replay_history(
     """
     One ReplayScore per horizon and rule, and the symbols whose klines failed.
 
-    Runs within REPLAY_SAME_RUN_SECONDS of a kept run are left out as repeats of it.
+    Runs within SAME_RUN_SECONDS of a kept run are left out as repeats of it.
     Returns are not taken relative to BTC: within one run that subtracts the same
     number from every coin, so the ranks do not change.
 
@@ -179,7 +172,7 @@ def replay_history(
     """
     rules = RULES if rules is None else rules
     records = [r for r in history if r.get("timestamp") and r.get("entry_prices")]
-    kept = set(_spaced([r["timestamp"] for r in records], REPLAY_SAME_RUN_SECONDS))
+    kept = set(_spaced([r["timestamp"] for r in records], SAME_RUN_SECONDS))
     ranges = learning_price_ranges(records, now)
     hourly = fetch_hourly(ranges) if ranges else {}
     if ranges and hourly.get(BENCHMARK_SYMBOL) is None:
