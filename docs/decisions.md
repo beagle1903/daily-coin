@@ -122,3 +122,22 @@ The columns use 46, 41 and 32 runs, but only 13, 6 and 3 of their return periods
 
 `STRATEGY_VERSION` is `v6`.
 **Consequences:** No migration. The picker and the replay share `logic.history_adjustments`; the replay's variant is now `plain`, the average without shrinking. Past picks move the scores less than in `v5`, so picks are closer to random within a bucket. The `v6` count towards `SCORE_MIN_RUNS` starts at zero. Repeat the replay when there is more history: if `plain` or a higher cap is clearly ahead over many separate periods, revisit both values.
+
+## 018 - Keep learning from picked coins only
+**Context:** Only picked coins get a history adjustment, although each record stores entry prices for its whole universe. Learning from every coin with an entry price would raise the coins with an adjustment from about 57 to 90 of 99 per run (#110). Both options were replayed on the saved history (2027-01-01, 109 records over 40 days) with the `v6` rule (ADR 017); only the coins that give samples differ. Each cell is the mean rank correlation with later returns. The first two views rank the whole universe, with 0 for a coin without samples, as the picker does. "Full score" adds RSI and MACD, rebuilt from 4-hour klines, without news. The difference is all coins minus picks only, ± one standard error corrected for overlapping return periods.
+
+| View | Learn from | 1 day | 3 days | 7 days |
+|---|---|---|---|---|
+| History only | picks (`v6`) | +0.04 | +0.06 | +0.11 |
+| | all coins | +0.08 | +0.07 | +0.06 |
+| | difference | +0.035 ± 0.025 | +0.014 ± 0.033 | -0.045 ± 0.041 |
+| Full score | picks (`v6`) | -0.01 | +0.01 | +0.06 |
+| | all coins | +0.05 | +0.05 | +0.05 |
+| | difference | +0.058 ± 0.028 | +0.036 ± 0.034 | -0.010 ± 0.043 |
+| History only, coins with a past pick | difference | +0.003 ± 0.021 | -0.024 ± 0.034 | -0.048 ± 0.031 |
+
+The columns use 49, 44 and 35 runs, but only 13, 7 and 3 of their return periods are separate.
+
+The bar was fixed before any result was seen: all coins must be ahead in both whole-universe views at every horizon, and by more than 2 standard errors at 1 day, the horizon with the most separate periods.
+**Decision:** All coins do not meet the bar, so the picker does not change and `STRATEGY_VERSION` stays `v6`. At 7 days, the horizon the loop learns from and is judged on (ADR 016), they are behind in both views. At 1 day they are ahead, but only the full score clears 2 standard errors, and narrowly.
+**Consequences:** Coins that were never picked keep a history adjustment of 0. This does not show that learning from all coins is worse: three separate 7-day periods cannot settle it, and the 1-day result is a hint in its favour. It is not simply momentum: its rank correlation with the trailing 7-day return is 0.30, and that return predicted nothing here (-0.03 to 0.00). Repeat the comparison with the same bar when there is more history, by giving the replay records whose `portfolio` is every coin in `entry_prices`.
