@@ -26,7 +26,7 @@
 - Coverage gate (#77): CI runs `pytest --cov` and fails below `fail_under` (95) in `pyproject.toml`; measured 96% on app modules (tests excluded). Raise the threshold as coverage grows. Frontend has no tests, so no frontend coverage.
 
 ## Open work
-See GitHub Issues. Epic #106 (self-learning loop) comes first: #107, #108, #112 and #122 are merged, and `v5` is closed with #108 and #122. The remaining pick-changing tickets, #109, #116 and possibly #110, ship together as `v6`: hold their PRs until all are ready, then merge them back to back with no app runs in between. For #116: a suspended pair has no candle at the 7-day mark, so its sample is already skipped. Standalone: #111, #113, #114, #115. Icebox: #13 (see AGENTS.md).
+See GitHub Issues. Epic #106 (self-learning loop) comes first: #107, #108, #109, #112 and #122 are merged, and #110 changes nothing (see Last session). #116 is the only pick-changing ticket left for `v6`: #109 is already on `main`, so avoid app runs until #116 is merged, or #116 needs its own version. For #116: a suspended pair has no candle at the 7-day mark, so its sample is already skipped. Standalone: #111, #113, #114, #115. Icebox: #13 (see AGENTS.md).
 
 ## Last session
-#109 on branch `issue-109-shrink-small-samples`: the history adjustment is pulled towards 0 for coins with few samples, same-hour runs count once, the ±5 cap stays, `STRATEGY_VERSION` is `v6` (ADR 017). Do not merge it alone (see Open work). The replay did not show that shrinking helps; the choice rests on reasoning, so repeat the replay when there is more history. No live `v6` run was made.
+#110 on branch `issue-110-learn-from-all-coins`: docs only. The replay did not show that learning from every coin in a saved run predicts better than learning from picks, so the picker stays as it is (ADR 018). Close #110 as not planned. Repeat the comparison when there is more history.
